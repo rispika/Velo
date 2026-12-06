@@ -96,6 +96,78 @@ final class VeloCoreTests: XCTestCase {
         XCTAssertEqual(snap.neighbor(from: 2, direction: .down)?.id, 1)
     }
 
+    func testMissionControlRequiresExposeLayerOrAccessibilityGroup() {
+        let display = CGRect(x: 1728, y: 0, width: 2560, height: 1440)
+        func isBackdrop(_ owner: String, _ layer: Int, _ frame: CGRect) -> Bool {
+            MissionControlHitTesting.isBackdrop(ownerBundleID: owner, layer: layer, frame: frame, displayBounds: display)
+        }
+        XCTAssertFalse(isBackdrop("com.apple.dock", 20, display))
+        XCTAssertFalse(isBackdrop("com.apple.dock", 19, display))
+        XCTAssertFalse(isBackdrop("com.apple.WindowManager", -2_147_483_624, display))
+        XCTAssertFalse(isBackdrop("com.apple.WindowManager", 18, CGRect(x: 1728, y: 0, width: 180, height: 1440)))
+        XCTAssertFalse(isBackdrop("com.apple.notificationcenterui", 18, display))
+        XCTAssertFalse(isBackdrop("com.apple.dock", 18, CGRect(x: 0, y: 0, width: 1728, height: 1117)))
+        XCTAssertTrue(isBackdrop("com.apple.dock", 18, display))
+        XCTAssertTrue(isBackdrop("com.apple.WindowManager", 18, display))
+
+        for identifier in ["mc", "mc.display", "appexpose", "appexpose.display"] {
+            XCTAssertTrue(MissionControlHitTesting.isSceneGroup(role: "AXGroup", identifier: identifier, subrole: nil))
+        }
+        for role in ["AXList", "AXMenu", "AXDockItem"] {
+            XCTAssertFalse(MissionControlHitTesting.isSceneGroup(role: role, identifier: "mc", subrole: "AXExposeGroup"))
+        }
+        XCTAssertTrue(MissionControlHitTesting.isSceneGroup(role: "AXGroup", identifier: nil, subrole: "AXExposeGroup"))
+        XCTAssertTrue(MissionControlHitTesting.isSceneGroup(role: "AXGroup", identifier: nil, subrole: "AXMissionControl"))
+        XCTAssertFalse(MissionControlHitTesting.isSceneGroup(role: "AXGroup", identifier: "mc.spaces", subrole: nil))
+        XCTAssertFalse(MissionControlHitTesting.isSceneGroup(role: "AXGroup", identifier: "StageManager", subrole: nil))
+    }
+
+    func testMissionControlMatchesThumbnailByIDOrUnambiguousGeometry() {
+        let frame = CGRect(x: 200, y: 300, width: 420, height: 320)
+        let point = CGPoint(x: 300, y: 400)
+        let window = makeWindow(id: 1, frame: frame)
+        let overlap = makeWindow(id: 2, frame: frame.offsetBy(dx: 4, dy: 4))
+        let remote = makeWindow(id: 3, frame: frame.offsetBy(dx: 1600, dy: 0))
+        let candidates = [overlap, window, remote]
+        let exact = MissionControlHitTesting.Thumbnail(frame: frame, windowID: 1)
+        let missing = MissionControlHitTesting.Thumbnail(frame: frame, windowID: 4)
+        let geometric = MissionControlHitTesting.Thumbnail(frame: frame)
+        XCTAssertEqual(MissionControlHitTesting.window(at: point, thumbnail: exact, candidates: candidates), window)
+        XCTAssertNil(MissionControlHitTesting.window(at: point, thumbnail: missing, candidates: [window]))
+        XCTAssertNil(MissionControlHitTesting.window(at: point, thumbnail: geometric, candidates: candidates))
+        XCTAssertNil(MissionControlHitTesting.window(at: point, thumbnail: nil, candidates: candidates))
+        XCTAssertEqual(MissionControlHitTesting.window(at: point, thumbnail: geometric, candidates: [window, remote]), window)
+        let zoomed = MissionControlHitTesting.Thumbnail(frame: frame.insetBy(dx: 100, dy: 100), windowID: 1)
+        XCTAssertEqual(MissionControlHitTesting.window(at: point, thumbnail: zoomed, candidates: candidates), window)
+    }
+
+    func testMissionControlCloseDiscOwnsOnlyItsClickSequence() {
+        let ring = SPSCRingBuffer<TapIntent>(capacity: 64)
+        let motion = TripleBuffer<CoalescedMotion>(initial: CoalescedMotion())
+        var output = TapOutput(ring: ring, motionBox: motion)
+        var state = TapState()
+        let frame = CGRect(x: 200, y: 300, width: 24, height: 24)
+        var policy = TapPolicy(missionControlActive: true, missionControlHasVerifiedTarget: true,
+                               missionControlCloseButtonRect: frame, missionControlCloseButtonToken: 7)
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let corner = frame.origin
+        let down = InputSample(timestamp: 1, kind: .leftMouseDown, location: center)
+        let drag = InputSample(timestamp: 2, kind: .leftMouseDragged, location: corner)
+        let up = InputSample(timestamp: 3, kind: .leftMouseUp, location: corner)
+        XCTAssertEqual(EventRouter.route(sample: down, policy: policy, state: &state, output: &output), .consume)
+        XCTAssertEqual(EventRouter.route(sample: drag, policy: policy, state: &state, output: &output), .consume)
+        policy.missionControlActive = false
+        XCTAssertEqual(EventRouter.route(sample: up, policy: policy, state: &state, output: &output), .consume)
+        var intents: [TapIntent] = []
+        ring.drain { intents.append($0) }
+        XCTAssertEqual(intents, [.missionControlCloseButton(location: center, targetToken: 7)])
+        XCTAssertEqual(EventRouter.route(sample: down, policy: policy, state: &state, output: &output), .pass)
+
+        policy.missionControlActive = true
+        let outside = InputSample(timestamp: 4, kind: .leftMouseDown, location: corner)
+        XCTAssertEqual(EventRouter.route(sample: outside, policy: policy, state: &state, output: &output), .pass)
+    }
+
     // MARK: - 2. Layouts, Single Shared Seam Gap, Cycling, Tiling & Reflow
 
     func testAllLayoutsResolveCleanlyAndSharedSeamGapIsExact() {

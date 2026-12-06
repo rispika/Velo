@@ -14,7 +14,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     // Dynamic policy inputs published into EventHub's lock-free TripleBuffer
     private var isMissionControlActive = false
-    private var missionControlHasVerifiedTarget = false
+    private var missionControlCloseButtonRect = CGRect.zero
+    private var missionControlCloseButtonToken: UInt64 = 0
     private var trackFlowTitlebarRect: CGRect = .zero
     private var dockPreviewPanelRect: CGRect = .zero
     private var splitDividerHotRect: CGRect = .zero
@@ -54,7 +55,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         MissionControlProController.shared.onMissionControlStateChanged = { [weak self] active in
             guard let self else { return }
             self.isMissionControlActive = active
-            if !active { self.missionControlHasVerifiedTarget = false }
             self.publishTapPolicy()
         }
 
@@ -148,9 +148,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         publishTapPolicy()
     }
 
-    public func setMissionControlVerifiedTarget(_ hasTarget: Bool) {
-        guard missionControlHasVerifiedTarget != hasTarget else { return }
-        missionControlHasVerifiedTarget = hasTarget
+    public func setMissionControlTarget(rect: CGRect, token: UInt64) {
+        guard missionControlCloseButtonRect != rect || missionControlCloseButtonToken != token else { return }
+        missionControlCloseButtonRect = rect
+        missionControlCloseButtonToken = token
         publishTapPolicy()
     }
 
@@ -199,7 +200,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             cmdTabWindowCountEpoch: cmdTabWindowCountEpoch,
             missionControlProEnabled: cfg.missionControlProEnabled,
             missionControlActive: isMissionControlActive,
-            missionControlHasVerifiedTarget: missionControlHasVerifiedTarget,
+            missionControlHasVerifiedTarget: !missionControlCloseButtonRect.isEmpty,
+            missionControlCloseButtonRect: missionControlCloseButtonRect,
+            missionControlCloseButtonToken: missionControlCloseButtonToken,
             trackFlowTitlebarRect: trackFlowTitlebarRect,
             dockPreviewPanelRect: dockPreviewPanelRect,
             splitDividerHotRect: splitDividerHotRect,

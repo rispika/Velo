@@ -44,7 +44,7 @@ install: build
 		mv "$(INSTALL_APP)" "$$stage/previous.app"; \
 	fi; \
 	mv "$$stage/Velo.app" "$(INSTALL_APP)"; \
-	open "$(INSTALL_APP)"
+	open -n "$(INSTALL_APP)" || (sleep 0.5 && open "$(INSTALL_APP)")
 
 clean:
 	rm -rf "$(BUILD_DIR)"

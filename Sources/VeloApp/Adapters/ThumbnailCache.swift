@@ -84,9 +84,10 @@ public final class ThumbnailCache {
     public func thumbnail(
         for descriptor: WindowDescriptor,
         targetSize: CGSize = CGSize(width: 240, height: 150),
-        scale: CGFloat = 2.0
+        scale: CGFloat = 2.0,
+        fallbackIcon: NSImage? = nil
     ) async -> NSImage {
-        let fallbackIcon = appIcon(for: descriptor.owner.pid)
+        let fallbackIcon = fallbackIcon ?? appIcon(for: descriptor.owner.pid)
         guard let cgID = descriptor.cgID, cgID != 0 else { return fallbackIcon }
 
         let key = bucketKey(cgWindowID: cgID, size: targetSize)

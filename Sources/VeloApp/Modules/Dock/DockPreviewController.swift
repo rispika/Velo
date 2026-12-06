@@ -35,9 +35,10 @@ public final class DockPreviewController {
     private let hoverDebounceSeconds: TimeInterval = 0.045
     private let hideGraceSeconds: TimeInterval = 0.22
     private let scrollThreshold: CGFloat = 18
-    private let cardSize = CGSize(width: 132, height: 116)
+    private let cardSize = CGSize(width: 248, height: 182)
+    private let thumbnailTargetSize = CGSize(width: 232, height: 138)
     private let cardSpacing: CGFloat = 10
-    private let contentPadding: CGFloat = 12
+    private let contentPadding: CGFloat = 10
 
     private init() {
         settingsObserver = NotificationCenter.default.addObserver(
@@ -201,15 +202,15 @@ public final class DockPreviewController {
         hoveredWindowID = nil
         scrollAccumulator = 0
 
-        let layout = makeLayout(windowCount: windows.count)
+        let layout = makeLayout(windowCount: windows.count, item: item, displays: displays)
         currentPanelSize = layout.panelSize
         positionPanel(for: item, size: layout.panelSize, displays: displays)
 
         let scale = displayScale(for: item, displays: displays)
 
         if layout.isGrid {
-            // Scroll-wheel minimize is disabled when the grid overflows its 2 visible
-            // rows (>10 cards): the wheel must keep scrolling the NSScrollView instead.
+            // Scroll-wheel minimize is disabled when the grid overflows its visible
+            // rows: the wheel must keep scrolling the NSScrollView instead.
             let scrollMinimize = windows.count <= layout.columns * layout.visibleRows
             layoutGrid(contentView: contentView, windows: windows, layout: layout, scale: scale, scrollMinimize: scrollMinimize)
         } else {
@@ -222,7 +223,7 @@ public final class DockPreviewController {
     private func ensurePanel() {
         guard panel == nil else { return }
         let panel = DockPreviewPanel(
-            contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
+            contentRect: CGRect(x: 0, y: 0, width: 320, height: 202),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -230,13 +231,14 @@ public final class DockPreviewController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        panel.animationBehavior = .none
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.acceptsMouseMovedEvents = true
 
-        let content = DockPreviewContentView(frame: CGRect(x: 0, y: 0, width: 320, height: 160))
+        let content = DockPreviewContentView(frame: CGRect(x: 0, y: 0, width: 320, height: 202))
         content.autoresizingMask = [.width, .height]
         panel.contentView = content
         self.panel = panel
@@ -252,11 +254,18 @@ public final class DockPreviewController {
         var visibleRows: Int
     }
 
-    private func makeLayout(windowCount: Int) -> PreviewLayout {
+    private func makeLayout(windowCount: Int, item: DockHoveredItem, displays: DisplaySnapshot) -> PreviewLayout {
         let count = max(1, windowCount)
         let spacing = cardSpacing
         let padding = contentPadding
-        if count <= 5 {
+        let iconCenter = CGPoint(x: item.iconFrameQuartz.midX, y: item.iconFrameQuartz.midY)
+        let display = displays.display(containing: iconCenter)
+            ?? displays.display(for: item.iconFrameQuartz)
+            ?? displays.primary
+        let availableWidth = max(cardSize.width + padding * 2, (display?.visibleFrame.width ?? 1440) - 48)
+        let maxStripColumns = max(1, min(4, Int((availableWidth - padding * 2 + spacing) / (cardSize.width + spacing))))
+
+        if count <= maxStripColumns {
             let width = padding * 2 + CGFloat(count) * cardSize.width + CGFloat(count - 1) * spacing
             let height = padding * 2 + cardSize.height
             return PreviewLayout(
@@ -268,9 +277,10 @@ public final class DockPreviewController {
                 visibleRows: 1
             )
         }
-        let columns = 5
+        let columns = maxStripColumns
         let rows = Int(ceil(Double(count) / Double(columns)))
-        let visibleRows = 2
+        let availableHeight = (display?.visibleFrame.height ?? 900) - 48
+        let visibleRows = max(1, min(2, Int((availableHeight - padding * 2 + spacing) / (cardSize.height + spacing))))
         let width = padding * 2 + CGFloat(columns) * cardSize.width + CGFloat(columns - 1) * spacing
         let visibleHeight = padding * 2 + CGFloat(visibleRows) * cardSize.height + CGFloat(visibleRows - 1) * spacing
         let documentHeight = padding * 2 + CGFloat(rows) * cardSize.height + CGFloat(rows - 1) * spacing
@@ -360,12 +370,13 @@ public final class DockPreviewController {
     }
 
     private func configureThumbnail(for card: DockPreviewCardView, window: WindowDescriptor, scale: CGFloat) {
-        let targetSize = CGSize(width: 116, height: 62)
+        let targetSize = thumbnailTargetSize
         let fallback = ThumbnailCache.shared.appIcon(for: window.owner.pid)
-        card.setThumbnail(fallback)
+        card.setAppIcon(fallback)
+        card.setThumbnail(fallback, isFallbackIcon: true)
         guard let cgID = window.cgID, cgID != 0 else { return }
         let warm = ThumbnailCache.shared.cachedThumbnail(for: cgID, targetSize: targetSize)
-        if let warm { card.setThumbnail(warm) }
+        if let warm { card.setThumbnail(warm, isFallbackIcon: false) }
         // A warm-but-stale entry still gets an async refresh kicked off.
         guard warm == nil || !ThumbnailCache.shared.isWarmEntryFresh(for: cgID, targetSize: targetSize) else { return }
         let windowID = window.id
@@ -373,10 +384,11 @@ public final class DockPreviewController {
             let image = await ThumbnailCache.shared.thumbnail(
                 for: window,
                 targetSize: targetSize,
-                scale: scale
+                scale: scale,
+                fallbackIcon: fallback
             )
             guard let self, let card, self.cards[windowID] === card else { return }
-            card.setThumbnail(image)
+            card.setThumbnail(image, isFallbackIcon: image === fallback)
         }
     }
 
@@ -440,15 +452,15 @@ public final class DockPreviewController {
     }
 
     private func handlePreviewScroll(deltaY: CGFloat, location: CGPoint) {
-        // Respect the overflow grid guard (>10 cards scroll the NSScrollView instead of minimizing).
-        guard isVisible, !currentWindows.isEmpty, currentWindows.count <= 10 else { return }
+        // Respect the overflow grid guard (scrollable grids let NSScrollView own the wheel).
+        guard isVisible, !currentWindows.isEmpty else { return }
         var targetID = hoveredWindowID
         if targetID == nil, let frame = panelFrameQuartz, frame.contains(location),
            let contentView,
            let card = contentView.card(at: contentPoint(for: location, panelFrame: frame)) {
             targetID = card.descriptor.id
         }
-        guard let targetID else { return }
+        guard let targetID, let card = cards[targetID], card.scrollMinimizeEnabled else { return }
         applyScroll(deltaY: deltaY, to: targetID)
     }
 
@@ -496,7 +508,7 @@ public final class DockPreviewController {
         panelFrameQuartz = quartzRect
         AppCoordinator.shared.setDockPreviewPanelRect(quartzRect)
         let appKitRect = ScreenGeometry.quartzToAppKit(quartzRect, appKitFlipY: displays.appKitFlipY)
-        panel.setFrame(appKitRect, display: false)
+        panel.setFrame(appKitRect, display: true, animate: false)
     }
 
     private func displayScale(for item: DockHoveredItem, displays: DisplaySnapshot) -> CGFloat {
@@ -560,10 +572,10 @@ private final class DockPreviewContentView: NSVisualEffectView {
         blendingMode = .behindWindow
         state = .active
         wantsLayer = true
-        layer?.cornerRadius = 18
+        layer?.cornerRadius = 16
         layer?.masksToBounds = true
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        layer?.borderWidth = 0.75
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
     }
 
     required init?(coder: NSCoder) {
@@ -593,10 +605,11 @@ private final class DockPreviewContentView: NSVisualEffectView {
         if let scrollView, let documentView {
             let clipView = scrollView.contentView
             let clipPoint = clipView.convert(point, from: self)
+            guard clipView.bounds.contains(clipPoint) else { return nil }
             let documentPoint = documentView.convert(clipPoint, from: clipView)
-            return cards.first { $0.frame.insetBy(dx: -6, dy: -6).contains(documentPoint) }
+            return cards.first { $0.frame.contains(documentPoint) }
         }
-        return cards.first { $0.frame.insetBy(dx: -6, dy: -6).contains(point) }
+        return cards.first { $0.frame.contains(point) }
     }
 }
 
@@ -615,11 +628,14 @@ private final class DockPreviewCardView: NSView {
     var onScroll: (@MainActor (WindowDescriptor, CGFloat) -> Void)?
     var onHover: (@MainActor (WindowDescriptor, Bool) -> Void)?
 
-    private let thumbnailView = NSImageView()
+    private let appIconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let minimizedBadge = NSView()
-    private let minimizedBadgeLabel = NSTextField(labelWithString: "–")
-    private let closeButton = NSButton(title: "×", target: nil, action: nil)
+    private let minimizedBadgeLabel = NSTextField(labelWithString: "已最小化")
+    private let closeButton = VeloCloseButton(style: .cardHeader)
+    private let thumbnailContainer = NSView()
+    private let thumbnailView = NSImageView()
+    private var isFallbackThumbnail = true
     private var isHovered = false
     /// When false (overflowing grid), scroll-wheel events pass through to the NSScrollView.
     var scrollMinimizeEnabled = true
@@ -629,7 +645,7 @@ private final class DockPreviewCardView: NSView {
         self.isMinimized = window.state.isMinimized
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 11
         layer?.masksToBounds = true
         updateAppearance()
         configureSubviews()
@@ -646,73 +662,144 @@ private final class DockPreviewCardView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// Decorative subviews (thumbnail, labels, badge) never consume clicks:
-    /// hits on them are re-targeted to the card, while the `×` button keeps its target.
+    /// hits on them are re-targeted to the card, while the close button keeps its target.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if hit === closeButton || hit === self { return hit }
+        if hit === closeButton || hit.isDescendant(of: closeButton) { return closeButton }
         return self
     }
 
     private func configureSubviews() {
-        thumbnailView.imageScaling = .scaleProportionallyUpOrDown
-        thumbnailView.imageAlignment = .alignCenter
-        thumbnailView.wantsLayer = true
-        thumbnailView.layer?.cornerRadius = 8
-        thumbnailView.layer?.masksToBounds = true
-        thumbnailView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
-        addSubview(thumbnailView)
+        appIconView.imageScaling = .scaleProportionallyUpOrDown
+        appIconView.imageAlignment = .alignCenter
+        addSubview(appIconView)
 
-        titleLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = NSColor.white.withAlphaComponent(0.92)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
-        titleLabel.stringValue = descriptor.title?.isEmpty == false ? descriptor.title! : descriptor.owner.bundleID
+        let fallbackName = NSRunningApplication(processIdentifier: descriptor.owner.pid)?.localizedName
+            ?? descriptor.owner.bundleID
+        titleLabel.stringValue = descriptor.title.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName
         addSubview(titleLabel)
 
         minimizedBadge.wantsLayer = true
-        minimizedBadge.layer?.cornerRadius = 5
-        minimizedBadge.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.92).cgColor
-        minimizedBadgeLabel.font = .systemFont(ofSize: 9, weight: .bold)
-        minimizedBadgeLabel.textColor = .white
+        minimizedBadge.layer?.cornerRadius = 4
+        minimizedBadge.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        minimizedBadgeLabel.font = .systemFont(ofSize: 9, weight: .medium)
+        minimizedBadgeLabel.textColor = NSColor.white.withAlphaComponent(0.75)
         minimizedBadgeLabel.alignment = .center
         minimizedBadge.addSubview(minimizedBadgeLabel)
         addSubview(minimizedBadge)
 
-        closeButton.isBordered = false
-        closeButton.bezelStyle = .inline
-        closeButton.font = .systemFont(ofSize: 13, weight: .bold)
-        closeButton.contentTintColor = .white
-        closeButton.wantsLayer = true
-        closeButton.layer?.cornerRadius = 9
-        closeButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
-        closeButton.target = self
-        closeButton.action = #selector(closeButtonClicked)
+        closeButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.onClose?(self.descriptor)
+        }
         addSubview(closeButton)
+
+        thumbnailContainer.wantsLayer = true
+        thumbnailContainer.layer?.cornerRadius = 8
+        thumbnailContainer.layer?.masksToBounds = true
+        thumbnailContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        thumbnailContainer.layer?.borderWidth = 0.5
+        thumbnailContainer.layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        addSubview(thumbnailContainer)
+
+        thumbnailView.imageScaling = .scaleProportionallyUpOrDown
+        thumbnailView.imageAlignment = .alignCenter
+        thumbnailContainer.addSubview(thumbnailView)
     }
 
     override func layout() {
         super.layout()
-        thumbnailView.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: 62)
-        titleLabel.frame = CGRect(x: 8, y: 74, width: bounds.width - 16, height: 16)
-        minimizedBadge.frame = CGRect(x: 8, y: 96, width: 10, height: 10)
-        minimizedBadgeLabel.frame = minimizedBadge.bounds
-        closeButton.frame = CGRect(x: bounds.width - 32, y: 8, width: 24, height: 24)
+        let sideInset: CGFloat = 8
+        let headerY: CGFloat = 8
+        let headerHeight: CGFloat = 22
+        let closeSize: CGFloat = 20
+
+        appIconView.frame = CGRect(x: sideInset + 2, y: headerY + (headerHeight - 16) * 0.5, width: 16, height: 16)
+        closeButton.frame = CGRect(
+            x: bounds.width - sideInset - closeSize,
+            y: headerY + (headerHeight - closeSize) * 0.5,
+            width: closeSize,
+            height: closeSize
+        )
+
+        var titleMaxX = closeButton.frame.minX - 6
+        if isMinimized {
+            let badgeW: CGFloat = 42
+            let badgeH: CGFloat = 15
+            minimizedBadge.frame = CGRect(
+                x: titleMaxX - badgeW,
+                y: headerY + (headerHeight - badgeH) * 0.5,
+                width: badgeW,
+                height: badgeH
+            )
+            minimizedBadgeLabel.frame = CGRect(x: 0, y: 1, width: badgeW, height: badgeH - 2)
+            titleMaxX = minimizedBadge.frame.minX - 6
+        } else {
+            minimizedBadge.frame = .zero
+        }
+
+        let titleX = appIconView.frame.maxX + 6
+        let titleHeight: CGFloat = 16
+        titleLabel.frame = CGRect(
+            x: titleX,
+            y: headerY + (headerHeight - titleHeight) * 0.5,
+            width: max(20, titleMaxX - titleX),
+            height: titleHeight
+        )
+
+        let thumbY = headerY + headerHeight + 6
+        let thumbFrame = CGRect(
+            x: sideInset,
+            y: thumbY,
+            width: bounds.width - sideInset * 2,
+            height: max(40, bounds.height - thumbY - sideInset)
+        )
+        thumbnailContainer.frame = thumbFrame
+        layoutThumbnailImage()
     }
 
-    func setThumbnail(_ image: NSImage?) {
+    private func layoutThumbnailImage() {
+        let containerBounds = thumbnailContainer.bounds
+        if isFallbackThumbnail {
+            let iconSide: CGFloat = min(54, min(containerBounds.width, containerBounds.height) * 0.5)
+            thumbnailView.frame = CGRect(
+                x: (containerBounds.width - iconSide) * 0.5,
+                y: (containerBounds.height - iconSide) * 0.5,
+                width: iconSide,
+                height: iconSide
+            )
+        } else {
+            thumbnailView.frame = containerBounds
+        }
+    }
+
+    func setAppIcon(_ icon: NSImage?) {
+        appIconView.image = icon
+    }
+
+    func setThumbnail(_ image: NSImage?, isFallbackIcon: Bool = false) {
+        isFallbackThumbnail = isFallbackIcon || image == nil
         thumbnailView.image = image
+        layoutThumbnailImage()
     }
 
     func setMinimized(_ minimized: Bool) {
         isMinimized = minimized
         minimizedBadge.isHidden = !minimized
-        titleLabel.alphaValue = minimized ? 0.55 : 1
+        titleLabel.alphaValue = minimized ? 0.65 : 1.0
+        thumbnailView.alphaValue = minimized ? 0.60 : 1.0
+        needsLayout = true
     }
 
     private func updateAppearance() {
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.16 : 0.08).cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = (isHovered ? NSColor.white.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.10)).cgColor
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.14 : 0.06).cgColor
+        layer?.borderWidth = 0.75
+        layer?.borderColor = (isHovered ? NSColor.white.withAlphaComponent(0.30) : NSColor.white.withAlphaComponent(0.10)).cgColor
+        closeButton.setParentHovered(isHovered)
     }
 
     override func updateTrackingAreas() {
@@ -749,9 +836,5 @@ private final class DockPreviewCardView: NSView {
         }
         let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 20
         onScroll?(descriptor, event.scrollingDeltaY * scale)
-    }
-
-    @objc private func closeButtonClicked() {
-        onClose?(descriptor)
     }
 }

@@ -96,6 +96,8 @@ public struct TapPolicy: Sendable, Equatable {
     public var missionControlProEnabled: Bool
     public var missionControlActive: Bool
     public var missionControlHasVerifiedTarget: Bool
+    public var missionControlCloseButtonRect: CGRect
+    public var missionControlCloseButtonToken: UInt64
     /// Quartz rect of the currently eligible window titlebar (`.zero` if none).
     public var trackFlowTitlebarRect: CGRect
     /// Quartz rect of the visible Dock Preview panel (`.zero` if hidden).
@@ -126,6 +128,8 @@ public struct TapPolicy: Sendable, Equatable {
         missionControlProEnabled: Bool = true,
         missionControlActive: Bool = false,
         missionControlHasVerifiedTarget: Bool = false,
+        missionControlCloseButtonRect: CGRect = .zero,
+        missionControlCloseButtonToken: UInt64 = 0,
         trackFlowTitlebarRect: CGRect = .zero,
         dockPreviewPanelRect: CGRect = .zero,
         splitDividerHotRect: CGRect = .zero,
@@ -151,6 +155,8 @@ public struct TapPolicy: Sendable, Equatable {
         self.missionControlProEnabled = missionControlProEnabled
         self.missionControlActive = missionControlActive
         self.missionControlHasVerifiedTarget = missionControlHasVerifiedTarget
+        self.missionControlCloseButtonRect = missionControlCloseButtonRect
+        self.missionControlCloseButtonToken = missionControlCloseButtonToken
         self.trackFlowTitlebarRect = trackFlowTitlebarRect
         self.dockPreviewPanelRect = dockPreviewPanelRect
         self.splitDividerHotRect = splitDividerHotRect
@@ -193,6 +199,7 @@ public enum TapIntent: Sendable, Equatable {
     case maximizeUndoRequested(undoID: UInt64, timestamp: TimeInterval, generation: UInt64)
 
     // Mission Control Pro
+    case missionControlCloseButton(location: CGPoint, targetToken: UInt64)
     case missionControlCloseShortcut(location: CGPoint, quitApp: Bool, generation: UInt64)
 
     // Watchdog / Tap health
@@ -240,6 +247,7 @@ public struct TapState: Sendable {
     public var sessionGeneration: UInt64 = 0
     public var lastLocation: CGPoint?
     public var isLeftButtonDown: Bool = false
+    public var ownsMissionControlClick: Bool = false
     public var isSplitDividerDragActive: Bool = false
     public var splitDividerStartLocation: CGPoint = .zero
     public var splitDividerMoved: Bool = false
@@ -267,6 +275,7 @@ public struct TapState: Sendable {
         isTrackFlowActive = false
         trackFlowIsPhaseLess = false
         isLeftButtonDown = false
+        ownsMissionControlClick = false
         isSplitDividerDragActive = false
         isDockClamping = false
         aeroShake.reset()
@@ -354,6 +363,15 @@ public enum EventRouter {
         state: inout TapState,
         output: inout TapOutput
     ) -> TapDisposition {
+        if state.ownsMissionControlClick {
+            if sample.kind == .leftMouseDragged { return .consume }
+            if sample.kind == .leftMouseUp {
+                state.lastLocation = sample.location
+                state.isLeftButtonDown = false
+                state.ownsMissionControlClick = false
+                return .consume
+            }
+        }
         guard policy.isReady else {
             if state.isCmdTabActive {
                 state.isCmdTabActive = false
@@ -456,6 +474,15 @@ public enum EventRouter {
             state.lastLocation = sample.location
             state.isLeftButtonDown = true
             state.aeroShake.reset()
+
+            if policy.missionControlProEnabled, policy.missionControlActive, policy.missionControlHasVerifiedTarget,
+               MissionControlHitTesting.closeDiscContains(sample.location, in: policy.missionControlCloseButtonRect),
+               output.emit(.missionControlCloseButton(
+                   location: sample.location, targetToken: policy.missionControlCloseButtonToken
+               ), terminal: true) {
+                state.ownsMissionControlClick = true
+                return .consume
+            }
 
             // Exclusive Split Divider ownership when clicking directly on visible seam handle
             if !policy.splitDividerHotRect.isEmpty && policy.splitDividerHotRect.contains(sample.location) {

@@ -220,7 +220,9 @@ public final class EventHub: @unchecked Sendable {
 
     private static func isStalePreResetIntent(_ intent: TapIntent, resetGen: UInt64) -> Bool {
         switch intent {
-        case .cmdTabOpen(_, _, _, let g),
+        case .mouseDown(_, _, _, let g),
+             .mouseUp(_, _, let g, _),
+             .cmdTabOpen(_, _, _, let g),
              .cmdTabStep(_, _, _, let g),
              .cmdTabArrow(_, _, let g),
              .cmdTabNumber(_, let g),

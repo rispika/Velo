@@ -82,7 +82,7 @@ public final class DragSnapCoordinator {
         switch intent {
         case .mouseDown(let location, let modifiers, _, _):
             handleMouseDown(location: location, modifiers: modifiers)
-        case .mouseUp(let location, _, _):
+        case .mouseUp(let location, _, _, _):
             handleMouseUp(at: location)
         case .aeroShakeTriggered(_, _):
             if phase == .confirmed,

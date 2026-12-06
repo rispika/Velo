@@ -18,6 +18,8 @@ public final class DockPreviewController {
     private var pendingHoverLocation: CGPoint?
     private var hideTimer: Timer?
     private var latestGeneration: UInt64 = 0
+    private var hoverEpoch: UInt64 = 0
+    private var dismissedAt: CGPoint?
     private var settingsObserver: NSObjectProtocol?
 
     private var isPointerInDockZone = false
@@ -59,6 +61,7 @@ public final class DockPreviewController {
             handleDockHover(location: location, generation: generation)
         case .dockHoverExit(let generation):
             latestGeneration = max(latestGeneration, generation)
+            dismissedAt = nil
             isPointerInDockZone = false
             scheduleHide()
         case .dockPreviewScroll(let deltaY, let location, let generation):
@@ -86,6 +89,7 @@ public final class DockPreviewController {
     }
 
     public func hide() {
+        hoverEpoch &+= 1
         hoverTimer?.invalidate()
         hoverTimer = nil
         hideTimer?.invalidate()
@@ -107,12 +111,21 @@ public final class DockPreviewController {
         scrollAccumulator = 0
     }
 
+    public func dismissForDockClick(at location: CGPoint) {
+        dismissedAt = location
+        hide()
+    }
+
     // MARK: - Dock hover pipeline
 
     private func handleDockHover(location: CGPoint, generation: UInt64) {
         guard SettingsStore.shared.config.dockPreviewEnabled else {
             hide()
             return
+        }
+        if let dismissedAt {
+            guard hypot(location.x - dismissedAt.x, location.y - dismissedAt.y) > DockClickToggle.maximumDisplacement else { return }
+            self.dismissedAt = nil
         }
         isPointerInDockZone = true
         latestGeneration = max(latestGeneration, generation)
@@ -126,8 +139,12 @@ public final class DockPreviewController {
 
     private func armHoverTimer() {
         guard hoverTimer == nil else { return }
+        let epoch = hoverEpoch
         hoverTimer = Timer.scheduledTimer(withTimeInterval: hoverDebounceSeconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.fireHoverResolve() }
+            Task { @MainActor in
+                guard let self, self.hoverEpoch == epoch else { return }
+                self.fireHoverResolve()
+            }
         }
     }
 
@@ -137,22 +154,24 @@ public final class DockPreviewController {
         pendingHoverLocation = nil
         hoverResolveInFlight = true
         let generation = latestGeneration
+        let epoch = hoverEpoch
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.resolveHover(point: point, generation: generation)
+            guard let self, self.hoverEpoch == epoch else { return }
+            await self.resolveHover(point: point, generation: generation, epoch: epoch)
+            guard self.hoverEpoch == epoch else { return }
             self.hoverResolveInFlight = false
             // A newer hover location may have arrived while the AX resolve was in flight.
             if self.pendingHoverLocation != nil { self.armHoverTimer() }
         }
     }
 
-    private func resolveHover(point: CGPoint, generation: UInt64) async {
-        guard generation == latestGeneration, isPointerInDockZone else { return }
+    private func resolveHover(point: CGPoint, generation: UInt64, epoch: UInt64) async {
+        guard epoch == hoverEpoch, generation == latestGeneration, isPointerInDockZone else { return }
 
         let item = await AXExecutor.shared.run {
             DockInspector.shared.itemAt(quartzPoint: point)
         }
-        guard generation == latestGeneration, isPointerInDockZone else { return }
+        guard epoch == hoverEpoch, generation == latestGeneration, isPointerInDockZone else { return }
 
         guard let item, let pid = item.runningPID, pid != ProcessInfo.processInfo.processIdentifier else {
             if isVisible { hide() }
@@ -173,7 +192,7 @@ public final class DockPreviewController {
             guard let app = NSRunningApplication(processIdentifier: pid) else { return [] }
             return AXExecutor.shared.windows(for: app, displays: displays)
         }
-        guard generation == latestGeneration, isPointerInDockZone else { return }
+        guard epoch == hoverEpoch, generation == latestGeneration, isPointerInDockZone else { return }
 
         guard !windows.isEmpty else {
             if isVisible { hide() }
@@ -530,8 +549,12 @@ public final class DockPreviewController {
     /// Subsequent outside motion events reuse the pending timer instead of restarting it.
     private func scheduleHide() {
         guard isVisible, hideTimer == nil else { return }
+        let epoch = hoverEpoch
         hideTimer = Timer.scheduledTimer(withTimeInterval: hideGraceSeconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.fireHideCheck() }
+            Task { @MainActor in
+                guard let self, self.hoverEpoch == epoch else { return }
+                self.fireHideCheck()
+            }
         }
     }
 

@@ -171,7 +171,7 @@ public struct TapPolicy: Sendable, Equatable {
 /// Ordered value intents pushed from the tap thread to MainActor via lock-free SPSC ring.
 public enum TapIntent: Sendable, Equatable {
     case mouseDown(location: CGPoint, modifiers: InputModifiers, timestamp: TimeInterval, generation: UInt64)
-    case mouseUp(location: CGPoint, timestamp: TimeInterval, generation: UInt64)
+    case mouseUp(location: CGPoint, timestamp: TimeInterval, generation: UInt64, dockPress: DockClickToggle.LeftPress? = nil)
     case middleClick(location: CGPoint, timestamp: TimeInterval, generation: UInt64)
     case dockHover(location: CGPoint, timestamp: TimeInterval, generation: UInt64)
     case dockHoverExit(generation: UInt64)
@@ -254,6 +254,7 @@ public struct TapState: Sendable {
     public var isDockClamping: Bool = false
     public var isPointerInDockZone: Bool = false
     public var lastDockHoverEmit: TimeInterval = 0
+    fileprivate var dockClickPress: DockClickToggle.LeftPress?
 
     // Cmd-Tab Plus ownership
     public var isCmdTabActive: Bool = false
@@ -278,6 +279,7 @@ public struct TapState: Sendable {
         ownsMissionControlClick = false
         isSplitDividerDragActive = false
         isDockClamping = false
+        dockClickPress = nil
         aeroShake.reset()
         sessionGeneration &+= 1
     }
@@ -420,6 +422,9 @@ public enum EventRouter {
             return .pass
 
         case .flagsChanged:
+            if let location = state.dockClickPress?.location {
+                state.dockClickPress?.record(location: location, modifiers: sample.modifiers)
+            }
             if state.isCmdTabActive && !sample.modifiers.contains(.command) {
                 state.isCmdTabActive = false
                 state.ownedKeyDownCodes = 0
@@ -473,6 +478,7 @@ public enum EventRouter {
         case .leftMouseDown:
             state.lastLocation = sample.location
             state.isLeftButtonDown = true
+            state.dockClickPress = nil
             state.aeroShake.reset()
 
             if policy.missionControlProEnabled, policy.missionControlActive, policy.missionControlHasVerifiedTarget,
@@ -497,16 +503,21 @@ public enum EventRouter {
                 return .consume
             }
 
+            if policy.flickDockEnabled, sample.modifiers.isEmpty,
+               DockClickToggle.contains(sample.location, in: policy.dockHoverBounds, excluding: policy.dockPreviewPanelRect) {
+                state.dockClickPress = DockClickToggle.LeftPress(location: sample.location, timestamp: sample.timestamp)
+            }
             output.emit(.mouseDown(
                 location: sample.location,
                 modifiers: sample.modifiers,
                 timestamp: sample.timestamp,
-                generation: policy.generation
+                generation: state.sessionGeneration
             ), terminal: true)
             return .pass
 
         case .leftMouseDragged:
             state.lastLocation = sample.location
+            state.dockClickPress?.record(location: sample.location, modifiers: sample.modifiers)
             if state.isSplitDividerDragActive {
                 if !state.splitDividerMoved && hypot(
                     sample.location.x - state.splitDividerStartLocation.x,
@@ -539,6 +550,9 @@ public enum EventRouter {
         case .leftMouseUp:
             state.lastLocation = sample.location
             state.isLeftButtonDown = false
+            state.dockClickPress?.record(location: sample.location, modifiers: sample.modifiers)
+            let dockPress = state.dockClickPress
+            state.dockClickPress = nil
             state.aeroShake.reset()
 
             if state.isSplitDividerDragActive {
@@ -557,7 +571,9 @@ public enum EventRouter {
                 return .consume
             }
 
-            output.emit(.mouseUp(location: sample.location, timestamp: sample.timestamp, generation: policy.generation), terminal: true)
+            output.emit(.mouseUp(
+                location: sample.location, timestamp: sample.timestamp, generation: state.sessionGeneration, dockPress: dockPress
+            ), terminal: true)
             return .pass
 
         case .otherMouseDown:

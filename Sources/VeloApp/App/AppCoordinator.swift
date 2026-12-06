@@ -63,6 +63,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         TrackFlowCoordinator.shared.start()
         CommandTabPlusController.shared.start()
         MissionControlProController.shared.start()
+        FlickDockController.shared.start()
 
         // 5. Route shared EventHub intents & coalesced motion to remaining modules
         intentHandlerID = EventHub.shared.addIntentHandler { intent in
@@ -70,9 +71,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             MissionControlProController.shared.handleIntent(intent)
             DockPreviewController.shared.handleIntent(intent)
             SplitDividerController.shared.handleIntent(intent)
-            if case .mouseDown(let loc, let mods, _, _) = intent {
-                FlickDockController.shared.handleMouseDown(location: loc, modifiers: mods)
-            }
+            FlickDockController.shared.handleIntent(intent)
         }
         motionHandlerID = EventHub.shared.addMotionHandler { motion in
             MissionControlProController.shared.handleMotion(motion)
@@ -122,6 +121,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         TrackFlowCoordinator.shared.stop()
         CommandTabPlusController.shared.stop()
         MissionControlProController.shared.stop()
+        FlickDockController.shared.stop()
         DockPreviewController.shared.hide()
         SplitDividerController.shared.hide()
         EventHub.shared.stop()

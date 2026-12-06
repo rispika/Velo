@@ -78,7 +78,12 @@ public final class AXExecutor: @unchecked Sendable {
     }
 
     /// Enumerate all AX windows of an app (includes minimized windows, which CGWindowList omits).
-    public func windows(for app: NSRunningApplication, displays: DisplaySnapshot) -> [WindowDescriptor] {
+    public func windows(
+        for app: NSRunningApplication,
+        displays: DisplaySnapshot,
+        standardOnly: Bool = false,
+        visibleCGWindowIDs: Set<CGWindowID>? = nil
+    ) -> [WindowDescriptor] {
         let appEl = makeAppElement(pid: app.processIdentifier)
         var listRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &listRef) == .success,
@@ -86,7 +91,10 @@ public final class AXExecutor: @unchecked Sendable {
             return []
         }
         let owner = WindowIndex.shared.appInstance(for: app)
-        return elements.compactMap { describe(window: $0, owner: owner, displays: displays, isFocused: false) }
+        return elements.compactMap {
+            describe(window: $0, owner: owner, displays: displays, isFocused: false,
+                     standardOnly: standardOnly, visibleCGWindowIDs: visibleCGWindowIDs)
+        }
     }
 
     /// Strictly resolve `WindowID` to its exact `AXUIElement`.
@@ -136,7 +144,9 @@ public final class AXExecutor: @unchecked Sendable {
         window: AXUIElement,
         owner: AppInstanceID,
         displays: DisplaySnapshot,
-        isFocused: Bool
+        isFocused: Bool,
+        standardOnly: Bool = false,
+        visibleCGWindowIDs: Set<CGWindowID>? = nil
     ) -> WindowDescriptor? {
         AXUIElementSetMessagingTimeout(window, timeoutSeconds)
         let attrs: [CFString] = [
@@ -154,8 +164,12 @@ public final class AXExecutor: @unchecked Sendable {
             return nil
         }
 
-        if let subrole = values[4] as? String,
-           subrole != (kAXStandardWindowSubrole as String) && subrole != (kAXDialogSubrole as String) && !subrole.isEmpty {
+        let subrole = values[4] as? String
+        if standardOnly && subrole != (kAXStandardWindowSubrole as String) {
+            return nil
+        }
+        if let subrole, subrole != (kAXStandardWindowSubrole as String)
+            && subrole != (kAXDialogSubrole as String) && !subrole.isEmpty {
             return nil
         }
 
@@ -195,7 +209,7 @@ public final class AXExecutor: @unchecked Sendable {
                 isMinimized: minimized,
                 isFullscreen: fullscreen,
                 isFocused: isFocused,
-                isVisible: !minimized
+                isVisible: !minimized && (cgID.flatMap { visibleCGWindowIDs?.contains($0) } ?? true)
             )
         )
     }

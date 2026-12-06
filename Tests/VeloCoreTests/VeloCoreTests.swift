@@ -47,14 +47,17 @@ final class VeloCoreTests: XCTestCase {
         return DisplaySnapshot(generation: 1, primaryID: 1, appKitFlipY: 1080, displays: [primary, upper, right])
     }
 
-    private func makeWindow(id: UInt32, pid: pid_t = 100, frame: CGRect, displayID: CGDirectDisplayID = 1) -> WindowDescriptor {
+    private func makeWindow(
+        id: UInt32, pid: pid_t = 100, frame: CGRect, displayID: CGDirectDisplayID = 1, state: WindowState = WindowState()
+    ) -> WindowDescriptor {
         WindowDescriptor(
             id: WindowID(cgWindowID: id, pid: pid),
             owner: AppInstanceID(pid: pid, bundleID: "com.test.app\(pid)"),
             cgID: id,
             frame: frame,
             title: "Win \(id)",
-            displayID: displayID
+            displayID: displayID,
+            state: state
         )
     }
 
@@ -385,6 +388,139 @@ final class VeloCoreTests: XCTestCase {
             guards: guards, isClamping: &isClamping
         ))
         XCTAssertFalse(isClamping)
+    }
+
+    // MARK: - Dock click toggle
+
+    private func dockDecision(
+        _ states: [WindowState], frontmostPID: pid_t = 100, regular: Bool = true,
+        hidden: Bool = false, record: DockClickToggle.Record = DockClickToggle.Record()
+    ) -> DockClickToggle.Decision {
+        let windows = states.enumerated().map { index, state in
+            makeWindow(id: UInt32(index + 1), frame: CGRect(x: 50, y: 50, width: 600, height: 400), state: state)
+        }
+        let frontmost = DockClickToggle.FrontmostApp(
+            pid: frontmostPID, bundleID: "com.test.app\(frontmostPID)", isRegular: regular, isHidden: hidden && frontmostPID == 100
+        )
+        return DockClickToggle.decide(
+            isClick: true, clickedPID: 100, clickedBundleID: "com.test.app100", frontmost: frontmost,
+            wasHidden: hidden, windows: windows, record: record
+        )
+    }
+
+    func testDockClickMinimizesAllVisibleStandardWindowsAndAllowsHideFallback() {
+        let first = WindowID(cgWindowID: 1, pid: 100)
+        let second = WindowID(cgWindowID: 2, pid: 100)
+        XCTAssertEqual(dockDecision([WindowState()]), .minimize(windowIDs: [first], fallbackToHide: true))
+        XCTAssertEqual(dockDecision([
+            WindowState(), WindowState(), WindowState(isMinimized: true),
+            WindowState(isFullscreen: true), WindowState(isVisible: false)
+        ]), .minimize(windowIDs: [first, second], fallbackToHide: true))
+    }
+
+    func testDockClickRestoresMinimizedWindowsInForegroundOrBackground() {
+        let first = WindowID(cgWindowID: 1, pid: 100)
+        let second = WindowID(cgWindowID: 2, pid: 100)
+        let minimized = WindowState(isMinimized: true, isVisible: false)
+        XCTAssertEqual(dockDecision([minimized, minimized]), .restore(windowIDs: [first, second], unhide: false))
+        XCTAssertEqual(dockDecision([minimized], frontmostPID: 200), .restore(windowIDs: [first], unhide: false))
+        XCTAssertEqual(dockDecision([minimized], frontmostPID: 200, hidden: true), .restore(windowIDs: [first], unhide: true))
+        XCTAssertEqual(dockDecision([WindowState()], frontmostPID: 200, hidden: true), .restore(windowIDs: [], unhide: true))
+        XCTAssertEqual(dockDecision([WindowState()], hidden: true), .restore(windowIDs: [], unhide: true))
+        XCTAssertEqual(dockDecision([], record: .init(hiddenByDockClick: true)), .restore(windowIDs: [], unhide: true))
+    }
+
+    func testDockClickRestoresRecordedWindowsAndLeavesManuallyMinimizedWindowsAlone() {
+        let first = WindowID(cgWindowID: 1, pid: 100)
+        let minimized = WindowState(isMinimized: true, isVisible: false)
+        let record = DockClickToggle.Record(minimizedByDockClick: [first])
+        XCTAssertEqual(dockDecision([minimized, minimized], frontmostPID: 200, record: record),
+                       .restore(windowIDs: [first], unhide: false))
+        XCTAssertEqual(dockDecision([minimized, WindowState()], record: record),
+                       .restore(windowIDs: [first], unhide: false))
+        XCTAssertEqual(dockDecision([], record: record), .restore(windowIDs: [first], unhide: false))
+        XCTAssertEqual(dockDecision([WindowState()], record: record), .minimize(windowIDs: [first], fallbackToHide: true))
+    }
+
+    func testDockClickPassesThroughToVisibleBackgroundAppsAndNativeFullscreenApps() {
+        let second = WindowID(cgWindowID: 2, pid: 100)
+        let record = DockClickToggle.Record(minimizedByDockClick: [second])
+        XCTAssertEqual(dockDecision([WindowState(), WindowState(isMinimized: true)], frontmostPID: 200, record: record), .passThrough)
+        XCTAssertEqual(dockDecision([WindowState(isFullscreen: true)], record: record), .passThrough)
+        XCTAssertEqual(dockDecision([WindowState()], regular: false), .passThrough)
+        XCTAssertEqual(dockDecision([]), .passThrough)
+    }
+
+    func testDockClickIgnoresNonClicksNonRunningTilesAndMismatchedBundleID() {
+        let frontmost = DockClickToggle.FrontmostApp(pid: 100, bundleID: "com.test.app100", isRegular: true, isHidden: false)
+        let windows = [makeWindow(id: 1, frame: CGRect(x: 50, y: 50, width: 600, height: 400))]
+        XCTAssertEqual(DockClickToggle.decide(isClick: false, clickedPID: 100, clickedBundleID: "com.test.app100",
+                                              frontmost: frontmost, wasHidden: false, windows: windows), .ignore)
+        XCTAssertEqual(DockClickToggle.decide(isClick: true, clickedPID: nil, clickedBundleID: "com.test.app100",
+                                              frontmost: frontmost, wasHidden: false, windows: []), .ignore)
+        XCTAssertEqual(DockClickToggle.decide(isClick: true, clickedPID: 100, clickedBundleID: "com.test.other",
+                                              frontmost: frontmost, wasHidden: false, windows: windows), .ignore)
+    }
+
+    func testDockClickGestureEnforcesDistanceTimeModifiersAndHitZones() {
+        let zones = [CGRect(x: 0, y: 0, width: 200, height: 40)]
+        let point = CGPoint(x: 30, y: 30)
+        let preview = CGRect(x: 20, y: 20, width: 20, height: 20)
+        let press = DockClickToggle.LeftPress(location: point, timestamp: 10)
+        func isClick(
+            _ press: DockClickToggle.LeftPress, releasedAt location: CGPoint = CGPoint(x: 30, y: 30),
+            timestamp: TimeInterval = 10.1, previewAtDown: CGRect? = nil, previewAtUp: CGRect? = nil
+        ) -> Bool {
+            press.isClick(releasedAt: location, timestamp: timestamp, dockZones: zones,
+                          previewFrameAtDown: previewAtDown, previewFrameAtUp: previewAtUp)
+        }
+        XCTAssertTrue(isClick(press, releasedAt: CGPoint(x: 44, y: 30), timestamp: 10.65))
+        XCTAssertFalse(isClick(press, releasedAt: CGPoint(x: 44.01, y: 30)))
+        XCTAssertFalse(isClick(press, timestamp: 10.651))
+        XCTAssertFalse(isClick(press, timestamp: 9.99))
+        XCTAssertFalse(isClick(press, releasedAt: CGPoint(x: 30, y: 41)))
+        XCTAssertFalse(isClick(.init(location: CGPoint(x: 30, y: 41), timestamp: 10)))
+        XCTAssertFalse(isClick(press, previewAtDown: preview))
+        XCTAssertFalse(isClick(press, previewAtUp: preview))
+        for modifier in [InputModifiers.command, .option, .shift, .control] {
+            XCTAssertFalse(isClick(.init(location: point, timestamp: 10, modifiers: modifier)))
+        }
+    }
+
+    func testDockMouseUpCarriesDragAndModifierHistoryAndTapResetClearsIt() {
+        let ring = SPSCRingBuffer<TapIntent>(capacity: 64)
+        let motion = TripleBuffer<CoalescedMotion>(initial: CoalescedMotion())
+        var output = TapOutput(ring: ring, motionBox: motion)
+        var state = TapState()
+        let zones = [CGRect(x: 0, y: 0, width: 200, height: 40)]
+        let policy = TapPolicy(dockHoverBounds: zones)
+        let point = CGPoint(x: 30, y: 30)
+
+        for (intermediate, shouldClick) in [
+            (InputSample(timestamp: 1.1, kind: .leftMouseDragged, location: CGPoint(x: 60, y: 30)), false),
+            (InputSample(timestamp: 1.1, kind: .flagsChanged, modifiers: .option), false),
+            (InputSample(timestamp: 1.1, kind: .leftMouseDragged, location: CGPoint(x: 34, y: 30)), true)
+        ] {
+            let down = InputSample(timestamp: 1, kind: .leftMouseDown, location: point)
+            let up = InputSample(timestamp: 1.2, kind: .leftMouseUp, location: point)
+            XCTAssertEqual(EventRouter.route(sample: down, policy: policy, state: &state, output: &output), .pass)
+            XCTAssertEqual(EventRouter.route(sample: intermediate, policy: policy, state: &state, output: &output), .pass)
+            XCTAssertEqual(EventRouter.route(sample: up, policy: policy, state: &state, output: &output), .pass)
+            _ = ring.pop()
+            guard case .mouseUp(let location, let time, _, let press)? = ring.pop(), let press else {
+                return XCTFail("Expected the mouse-up to carry its Dock press")
+            }
+            XCTAssertEqual(press.isClick(releasedAt: location, timestamp: time, dockZones: zones,
+                                         previewFrameAtDown: nil, previewFrameAtUp: nil), shouldClick)
+        }
+
+        let down = InputSample(timestamp: 2, kind: .leftMouseDown, location: point)
+        let up = InputSample(timestamp: 2.2, kind: .leftMouseUp, location: point)
+        _ = EventRouter.route(sample: down, policy: policy, state: &state, output: &output)
+        _ = ring.pop()
+        state.resetActiveSessions()
+        _ = EventRouter.route(sample: up, policy: policy, state: &state, output: &output)
+        XCTAssertEqual(ring.pop(), .mouseUp(location: point, timestamp: 2.2, generation: state.sessionGeneration))
     }
 
     // MARK: - 6. Wait-Free TripleBuffer Concurrent Stress Test (ARC/COW Safety)

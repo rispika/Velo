@@ -472,8 +472,8 @@ private struct DockSettingsView: View {
             Section("Dock 增强") {
                 boolToggle("窗口悬停预览", \.dockPreviewEnabled,
                            hint: "鼠标悬停 Dock 图标时显示窗口实时缩略图")
-                boolToggle("轻点收合/展开 Dock", \.flickDockEnabled,
-                           hint: "快速点击 Dock 图标区域进行收合与展开")
+                boolToggle("点击 Dock 图标切换显示/最小化", \.flickDockEnabled,
+                           hint: "点击前台应用的 Dock 图标将其最小化，再次点击恢复显示")
             }
 
             Section("Dock 锁定") {

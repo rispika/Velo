@@ -37,7 +37,7 @@ public final class DockInspector: @unchecked Sendable {
 
     /// Resolve the Dock tile under a Quartz global point.
     /// Returns `nil` for Dock background, empty Dock space, or inaccessible tiles.
-    public func itemAt(quartzPoint point: CGPoint) -> DockHoveredItem? {
+    public func itemAt(quartzPoint point: CGPoint, runningApplicationsOnly: Bool = false) -> DockHoveredItem? {
         guard let dockPID = dockPID() else { return nil }
         let appElement = AXUIElementCreateApplication(dockPID)
         AXUIElementSetMessagingTimeout(appElement, messagingTimeout)
@@ -68,6 +68,11 @@ public final class DockInspector: @unchecked Sendable {
             let role = stringAttribute(element, kAXRoleAttribute as CFString) ?? ""
             if role == "AXApplication" { break }
             guard let frame = elementFrame(element), isPlausibleTileFrame(frame) else { continue }
+            if runningApplicationsOnly {
+                guard frame.contains(point),
+                      stringAttribute(element, kAXSubroleAttribute as CFString) == (kAXApplicationDockItemSubrole as String),
+                      (copyAttribute(element, kAXIsApplicationRunningAttribute as CFString) as? Bool) != false else { continue }
+            }
 
             let title = stringAttribute(element, kAXTitleAttribute as CFString)
                 ?? stringAttribute(element, "AXDescription" as CFString)
@@ -93,7 +98,8 @@ public final class DockInspector: @unchecked Sendable {
             frame: candidate.frame,
             title: candidate.title,
             identifier: candidate.identifier,
-            url: candidate.url
+            url: candidate.url,
+            runningApplicationsOnly: runningApplicationsOnly
         )
     }
 
@@ -107,8 +113,9 @@ public final class DockInspector: @unchecked Sendable {
         frame: CGRect,
         title: String?,
         identifier: String?,
-        url: URL?
-    ) -> DockHoveredItem {
+        url: URL?,
+        runningApplicationsOnly: Bool
+    ) -> DockHoveredItem? {
         var bundleID = identifier.flatMap { looksLikeBundleID($0) ? $0 : nil }
         var appURL = url
         if bundleID == nil, let appURL {
@@ -125,7 +132,7 @@ public final class DockInspector: @unchecked Sendable {
                 $0.bundleURL == appURL || $0.bundleURL?.standardizedFileURL == standardized
             }
         }
-        if app == nil, let title, !title.isEmpty {
+        if app == nil, let title, !title.isEmpty, !runningApplicationsOnly || (bundleID == nil && appURL == nil) {
             // Title-only fallback: reject ambiguous matches when several running
             // apps share the same localized name — bundleID/URL matches above win.
             let matches = runningApps.filter {
@@ -133,6 +140,7 @@ public final class DockInspector: @unchecked Sendable {
             }
             if matches.count == 1 { app = matches[0] }
         }
+        if runningApplicationsOnly && app == nil { return nil }
 
         if let app {
             bundleID = app.bundleIdentifier ?? bundleID

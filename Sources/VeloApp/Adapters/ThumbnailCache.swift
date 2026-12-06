@@ -121,17 +121,12 @@ public final class ThumbnailCache {
         inFlightCount += 1
         defer { inFlightCount = max(0, inFlightCount - 1) }
 
-        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
-        let cfg = SCStreamConfiguration()
         let pxW = max(64, Int((targetSize.width * scale).rounded()))
         let pxH = max(48, Int((targetSize.height * scale).rounded()))
-        cfg.width = pxW
-        cfg.height = pxH
-        cfg.scalesToFit = true
-        cfg.showsCursor = false
+        let windowBox = ShareableWindowBox(window: scWindow)
 
         do {
-            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+            let cgImage = try await Self.captureWindowImage(windowBox, width: pxW, height: pxH)
             let bytes = cgImage.bytesPerRow * cgImage.height
             let nsImage = NSImage(cgImage: cgImage, size: targetSize)
             // Discard late completion if a memory-pressure purge occurred while capturing.
@@ -142,6 +137,28 @@ public final class ThumbnailCache {
         } catch {
             return entries[key]?.image ?? fallbackIcon
         }
+    }
+
+    private struct ShareableWindowBox: @unchecked Sendable {
+        let window: SCWindow
+    }
+
+    /// Creates `SCContentFilter` / `SCStreamConfiguration` and invokes
+    /// `SCScreenshotManager.captureImage` inside a nonisolated context so
+    /// non-Sendable ScreenCaptureKit objects never cross an actor boundary on
+    /// macOS 15 SDK toolchains.
+    private nonisolated static func captureWindowImage(
+        _ box: ShareableWindowBox,
+        width: Int,
+        height: Int
+    ) async throws -> CGImage {
+        let filter = SCContentFilter(desktopIndependentWindow: box.window)
+        let cfg = SCStreamConfiguration()
+        cfg.width = width
+        cfg.height = height
+        cfg.scalesToFit = true
+        cfg.showsCursor = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
     }
 
     public func appIcon(for pid: pid_t) -> NSImage {

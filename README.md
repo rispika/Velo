@@ -21,7 +21,7 @@ Velo is a native window manager for macOS that treats input latency and memory f
 
 - **54 tiling layouts** — halves, thirds, fourths, sixths, eighths, and a 3×3 ninth grid, all resolved from a single shared seam-width model (`SnapLayout.swift`).
 - **Drag-to-edge/corner snapping** with live overlay previews, plus **vacant-slot smart suggestions** that snap a dragged window into the nearest free tile.
-- **Snap Island** — a floating top-edge drop dock offering a custom micro-grid picker for ad-hoc spans.
+- **Snap Island** — a sleek text-free icon capsule that appears when dragging to the top edge, offering three groups of miniature screen layouts (8 zones): left/right halves, four quarters, and top/bottom halves.
 - **Aero Shake** — shake a window to hide other applications while keeping the shaken app's windows visible; shake again to restore them.
 - **Undo & Restore** — per-window pre-snap frame history, a Hide-All stacking-order restore stack, and a 1-second Esc undo after maximize.
 - **Subsequent execution** — pressing the same shortcut repeatedly cycles through related layouts (e.g. half → two-thirds → third).
@@ -35,7 +35,7 @@ Velo is a native window manager for macOS that treats input latency and memory f
 
 - **Dock Preview** — hover a Dock icon for glass window cards with live `ScreenCaptureKit` thumbnails, a per-card close button, click-to-focus, and scroll-to-minimize.
 - **Dock Lock** — pins the Dock against drift on multi-display setups, gated by a prerequisite check (bottom Dock, auto-hide off, separate Spaces on).
-- **Flick Dock** — click the frontmost app's Dock icon to hide it; click again to restore.
+- **Flick Dock** — Windows-taskbar-style click toggle: click a Dock app icon to show/activate it, click again to minimize its visible windows, and click once more to restore them.
 
 ### Command-Tab Plus & Mission Control Pro
 

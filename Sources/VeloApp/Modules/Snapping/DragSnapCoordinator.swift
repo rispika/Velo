@@ -6,7 +6,7 @@ import VeloCore
 /// Pipeline: `.mouseDown` captures the topmost window off-tap → coalesced drag motions
 /// are frame-probed at ≤30Hz and classified by `DragClassifier` (resize / text-selection
 /// drags are rejected) → confirmed `.windowMove` drives island/edge preview → `.mouseUp`
-/// commits the pending `SnapAction` through `WindowEngine`.
+/// resolves and commits the final `SnapAction` through `WindowEngine`.
 @MainActor
 public final class DragSnapCoordinator {
     public static let shared = DragSnapCoordinator()
@@ -35,10 +35,6 @@ public final class DragSnapCoordinator {
     private var pointerOrigin: CGPoint = .zero
     private var unsnapAttempted = false
 
-    private var pendingAction: SnapAction?
-    private var pendingDisplayID: CGDirectDisplayID?
-
-    private var islandDisplayID: CGDirectDisplayID?
     private var lastDragLocation: CGPoint = .zero
 
     private struct VacantCacheKey: Hashable {
@@ -242,12 +238,9 @@ public final class DragSnapCoordinator {
             return (nil, nil)
         }
 
-        if let islandDisplay = islandInteractionDisplay(at: point, pointerDisplay: display) {
-            islandDisplayID = islandDisplay.id
-            ensureIslandVisible(on: islandDisplay, excluding: window.id)
-            SnapIslandController.shared.updatePointer(quartzPoint: point, targetWindow: window)
-            let action = SnapIslandController.shared.selectedAction
-            return (action, action == nil ? nil : islandDisplay.id)
+        if isInIslandInteraction(at: point, on: display) {
+            let action = updateIsland(at: point, on: display, target: window)
+            return (action, action == nil ? nil : display.id)
         }
 
         guard SettingsStore.shared.config.edgeSnapEnabled else { return (nil, nil) }
@@ -266,9 +259,6 @@ public final class DragSnapCoordinator {
         initialFrame = .zero
         pointerOrigin = .zero
         unsnapAttempted = false
-        pendingAction = nil
-        pendingDisplayID = nil
-        islandDisplayID = nil
         SnapIslandController.shared.hide()
         FootprintOverlay.shared.hide()
     }
@@ -281,41 +271,25 @@ public final class DragSnapCoordinator {
               let display = DisplayCache.shared.snapshot.display(containing: point)
         else {
             SnapIslandController.shared.hide()
-            islandDisplayID = nil
-            pendingAction = nil
-            pendingDisplayID = nil
             FootprintOverlay.shared.hide()
             return
         }
 
-        let cfg = SettingsStore.shared.config
-
-        if let islandDisplay = islandInteractionDisplay(at: point, pointerDisplay: display) {
-            islandDisplayID = islandDisplay.id
-            ensureIslandVisible(on: islandDisplay, excluding: window.id)
-            SnapIslandController.shared.updatePointer(quartzPoint: point, targetWindow: window)
-            pendingAction = SnapIslandController.shared.selectedAction
-            pendingDisplayID = islandDisplay.id
+        if isInIslandInteraction(at: point, on: display) {
+            updateIsland(at: point, on: display, target: window)
             return
         }
 
         SnapIslandController.shared.hide()
-        islandDisplayID = nil
+        updateEdgePreview(at: point, on: display, target: window)
+    }
 
-        guard cfg.edgeSnapEnabled else {
-            pendingAction = nil
-            pendingDisplayID = nil
-            FootprintOverlay.shared.hide()
-            return
-        }
-
-        pendingAction = edgeSnapAction(at: point, on: display, excluding: window.id)
-        pendingDisplayID = pendingAction == nil ? nil : display.id
-
-        guard let action = pendingAction,
+    private func updateEdgePreview(at point: CGPoint, on display: DisplayInfo, target: WindowDescriptor) {
+        guard SettingsStore.shared.config.edgeSnapEnabled,
+              let action = edgeSnapAction(at: point, on: display, excluding: target.id),
               let plan = WindowEngine.shared.previewPlan(
                   action: action,
-                  target: window,
+                  target: target,
                   preferredDisplayID: display.id
               ),
               let placement = plan.primaryPlacement else {
@@ -325,33 +299,32 @@ public final class DragSnapCoordinator {
         FootprintOverlay.shared.show(quartzFrame: placement.targetFrame, animated: true)
     }
 
-    /// Snap Island stays engaged while the pointer is in the top activation band or inside
-    /// the visible island panel plus a 24pt approach corridor.
-    private func islandInteractionDisplay(
-        at point: CGPoint,
-        pointerDisplay: DisplayInfo
-    ) -> DisplayInfo? {
-        guard SettingsStore.shared.config.snapIslandEnabled else { return nil }
-        if isInIslandActivationBand(at: point, on: pointerDisplay) {
-            return pointerDisplay
-        }
-        guard let panelFrame = SnapIslandController.shared.panelFrameQuartz,
-              panelFrame.insetBy(dx: -24, dy: -24).contains(point) else {
-            return nil
-        }
-        if let islandDisplayID,
-           let display = DisplayCache.shared.snapshot.display(withID: islandDisplayID) {
-            return display
-        }
-        return pointerDisplay
+    @discardableResult
+    private func updateIsland(at point: CGPoint, on display: DisplayInfo, target: WindowDescriptor) -> SnapAction? {
+        let island = SnapIslandController.shared
+        if island.activeDisplayID == nil { FootprintOverlay.shared.hide() }
+        island.show(on: display)
+        guard island.activeDisplayID == display.id else { return nil }
+        island.updatePointer(quartzPoint: point, targetWindow: target)
+        return island.selectedAction
     }
 
-    private func isInIslandActivationBand(at point: CGPoint, on display: DisplayInfo) -> Bool {
-        let threshold = CGFloat(SettingsStore.shared.config.edgeTriggerThreshold)
-        let islandZoneHeight = max(48, threshold * 2)
-        return point.y >= display.bounds.minY
-            && point.y - display.bounds.minY <= islandZoneHeight
-            && abs(point.x - display.bounds.midX) <= display.bounds.width * 0.225
+    private func isInIslandInteraction(at point: CGPoint, on display: DisplayInfo) -> Bool {
+        let config = SettingsStore.shared.config
+        guard config.snapIslandEnabled, display.bounds.contains(point) else { return false }
+
+        let bandBottom = display.bounds.minY + max(48, CGFloat(config.edgeTriggerThreshold) * 2)
+        if point.y <= bandBottom,
+           abs(point.x - display.bounds.midX) <= display.bounds.width * 0.225 {
+            return true
+        }
+
+        let island = SnapIslandController.shared
+        guard island.activeDisplayID == display.id, let frame = island.panelFrameQuartz else { return false }
+        let approach = frame.insetBy(dx: -24, dy: -24)
+        // Bridge the band and panel even when the menu bar or notch pushes the panel lower.
+        return point.x >= approach.minX && point.x < approach.maxX
+            && point.y >= min(approach.minY, bandBottom) && point.y < approach.maxY
     }
 
     /// Corners take precedence over edges; vacant-slot snap wins when the pointer
@@ -420,16 +393,6 @@ public final class DragSnapCoordinator {
         return entry.slots
     }
 
-    private func ensureIslandVisible(on display: DisplayInfo, excluding targetID: WindowID) {
-        if SnapIslandController.shared.isVisible, islandDisplayID == display.id { return }
-        islandDisplayID = display.id
-        SnapIslandController.shared.show(
-            on: display,
-            vacantSlots: cachedVacantSlots(for: display.id, targetWindowID: targetID) ?? []
-        )
-        requestVacantSlots(on: display, excluding: targetID)
-    }
-
     private func requestVacantSlots(on display: DisplayInfo, excluding targetID: WindowID?) {
         let key = vacantCacheKey(for: display.id, targetWindowID: targetID)
         guard !vacantFetchInFlight.contains(key) else { return }
@@ -441,18 +404,12 @@ public final class DragSnapCoordinator {
             guard targetID == nil || self.dragWindow?.id == targetID,
                   DisplayCache.shared.snapshot.generation == key.displayGeneration else { return }
             self.vacantCache[key] = (slots, ProcessInfo.processInfo.systemUptime)
-            // Refresh an already-visible island / re-evaluate the current pointer position.
-            if self.islandDisplayID == display.id,
-               self.phase == .confirmed,
-               SnapIslandController.shared.isVisible {
-                SnapIslandController.shared.show(on: display, vacantSlots: slots)
-                if let window = self.dragWindow {
-                    SnapIslandController.shared.updatePointer(
-                        quartzPoint: self.lastDragLocation,
-                        targetWindow: window
-                    )
-                }
-            }
+            let point = self.lastDragLocation
+            guard self.phase == .confirmed, let window = self.dragWindow,
+                  SnapIslandController.shared.activeDisplayID == nil,
+                  DisplayCache.shared.snapshot.display(containing: point)?.id == display.id,
+                  !self.isInIslandInteraction(at: point, on: display) else { return }
+            self.updateEdgePreview(at: point, on: display, target: window)
         }
     }
 

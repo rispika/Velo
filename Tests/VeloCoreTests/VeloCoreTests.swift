@@ -99,6 +99,99 @@ final class VeloCoreTests: XCTestCase {
         XCTAssertEqual(snap.neighbor(from: 2, direction: .down)?.id, 1)
     }
 
+    func testSnapIslandCardGeometryAndLayouts() {
+        let island = SnapIslandModel()
+        XCTAssertEqual(island.bounds, CGRect(x: 0, y: 0, width: 388, height: 94))
+        XCTAssertEqual(island.cards.map(\.category), [.halvesHorizontal, .quarters, .halvesVertical])
+        XCTAssertEqual(island.cards.map { $0.zones.map(\.layout) }, [
+            [.leftHalf, .rightHalf],
+            [.topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter],
+            [.topHalf, .bottomHalf],
+        ])
+        XCTAssertEqual(island.cards.map(\.frame), [
+            CGRect(x: 14, y: 12, width: 112, height: 70),
+            CGRect(x: 138, y: 12, width: 112, height: 70),
+            CGRect(x: 262, y: 12, width: 112, height: 70),
+        ])
+        for (index, card) in island.cards.enumerated() {
+            XCTAssertEqual(card.innerBounds, card.frame.insetBy(dx: 5, dy: 5))
+            for nextCard in island.cards.dropFirst(index + 1) {
+                XCTAssertFalse(card.frame.intersects(nextCard.frame))
+            }
+            for (zoneIndex, zone) in card.zones.enumerated() {
+                XCTAssertTrue(card.innerBounds.contains(zone.frame))
+                for nextZone in card.zones.dropFirst(zoneIndex + 1) {
+                    XCTAssertFalse(zone.frame.intersects(nextZone.frame))
+                }
+            }
+        }
+        XCTAssertEqual(island.cards[0].zones.map(\.frame), [
+            CGRect(x: 19, y: 17, width: 49, height: 60),
+            CGRect(x: 72, y: 17, width: 49, height: 60),
+        ])
+        XCTAssertEqual(island.cards[1].zones.map(\.frame), [
+            CGRect(x: 143, y: 17, width: 49, height: 28),
+            CGRect(x: 196, y: 17, width: 49, height: 28),
+            CGRect(x: 143, y: 49, width: 49, height: 28),
+            CGRect(x: 196, y: 49, width: 49, height: 28),
+        ])
+        XCTAssertEqual(island.cards[2].zones.map(\.frame), [
+            CGRect(x: 267, y: 17, width: 102, height: 28),
+            CGRect(x: 267, y: 49, width: 102, height: 28),
+        ])
+    }
+
+    func testSnapIslandHitsEveryZoneCenter() {
+        let island = SnapIslandModel()
+        for zone in island.cards.flatMap(\.zones) {
+            let center = CGPoint(x: zone.frame.midX, y: zone.frame.midY)
+            XCTAssertEqual(island.hitTest(panelPoint: center), zone)
+        }
+    }
+
+    func testSnapIslandSeamsResolveToNearestZone() {
+        let island = SnapIslandModel()
+        let samples: [(CGPoint, LayoutID)] = [
+            (CGPoint(x: 68.5, y: 47), .leftHalf), (CGPoint(x: 71.5, y: 47), .rightHalf),
+            (CGPoint(x: 192.5, y: 31), .topLeftQuarter), (CGPoint(x: 195.5, y: 31), .topRightQuarter),
+            (CGPoint(x: 192.5, y: 63), .bottomLeftQuarter), (CGPoint(x: 195.5, y: 63), .bottomRightQuarter),
+            (CGPoint(x: 167, y: 45.5), .topLeftQuarter), (CGPoint(x: 167, y: 48.5), .bottomLeftQuarter),
+            (CGPoint(x: 220, y: 45.5), .topRightQuarter), (CGPoint(x: 220, y: 48.5), .bottomRightQuarter),
+            (CGPoint(x: 194, y: 47), .topLeftQuarter),
+            (CGPoint(x: 195.5, y: 48.5), .bottomRightQuarter),
+            (CGPoint(x: 318, y: 45.5), .topHalf), (CGPoint(x: 318, y: 48.5), .bottomHalf),
+        ]
+        for (point, layout) in samples {
+            XCTAssertEqual(island.hitTest(panelPoint: point)?.layout, layout, "Seam hit at \(point)")
+        }
+    }
+
+    func testSnapIslandIgnoresPaddingBezelsAndInterCardGaps() {
+        let island = SnapIslandModel()
+        for point in [
+            CGPoint(x: 132, y: 47), CGPoint(x: 256, y: 47),
+            CGPoint(x: 70, y: 14), CGPoint(x: 16, y: 47),
+            CGPoint(x: 10, y: 47), CGPoint(x: 194, y: 6), CGPoint(x: 318, y: 88),
+            CGPoint(x: -1, y: 47), CGPoint(x: 389, y: 47), CGPoint(x: 194, y: 95),
+        ] {
+            XCTAssertNil(island.hitTest(panelPoint: point), "Unexpected hit at \(point)")
+        }
+    }
+
+    func testSnapIslandCornerRadiiFollowTheBezelAndSeams() {
+        let island = SnapIslandModel()
+        XCTAssertEqual(SnapIslandModel.cardCornerRadius, 10)
+        XCTAssertEqual(island.cards.flatMap(\.zones).map { zone in
+            let radii = zone.cornerRadii
+            return [radii.topLeft, radii.topRight, radii.bottomLeft, radii.bottomRight]
+        }, [
+            [6, 2.5, 6, 2.5], [2.5, 6, 2.5, 6],
+            [6, 2.5, 2.5, 2.5], [2.5, 6, 2.5, 2.5],
+            [2.5, 2.5, 6, 2.5], [2.5, 2.5, 2.5, 6],
+            [6, 6, 2.5, 2.5], [2.5, 2.5, 6, 6],
+        ])
+    }
+
     func testMissionControlRequiresExposeLayerOrAccessibilityGroup() {
         let display = CGRect(x: 1728, y: 0, width: 2560, height: 1440)
         func isBackdrop(_ owner: String, _ layer: Int, _ frame: CGRect) -> Bool {

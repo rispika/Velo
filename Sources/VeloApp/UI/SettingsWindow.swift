@@ -403,7 +403,7 @@ private struct SnappingSettingsView: View {
                 boolToggle("拖动取消吸附", \.unsnapOnDragEnabled,
                            hint: "从已吸附尺寸拖动时恢复原始窗口尺寸")
                 boolToggle("悬浮分屏岛", \.snapIslandEnabled,
-                           hint: "拖动至屏幕顶部时呼出浮动网格选择器")
+                           hint: "拖动至屏幕顶部呼出图标胶囊，含左右半屏、四宫格、上下半屏三组共 8 个布局区域")
                 boolToggle("Aero Shake", \.aeroShakeEnabled,
                            hint: "快速左右抖动窗口标题栏以隐藏/恢复其他应用")
             }

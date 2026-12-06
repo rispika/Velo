@@ -1,0 +1,260 @@
+import Cocoa
+import ServiceManagement
+import VeloCore
+
+/// Top-level orchestrator wiring `VeloCore`, shared adapters, all 5 feature suites, and native UI.
+@MainActor
+public final class AppCoordinator: NSObject, NSApplicationDelegate {
+    public static let shared = AppCoordinator()
+
+    private var policyGeneration: UInt64 = 0
+    private var permissionTimer: Timer?
+    private var intentHandlerID: UUID?
+    private var motionHandlerID: UUID?
+
+    // Dynamic policy inputs published into EventHub's lock-free TripleBuffer
+    private var isMissionControlActive = false
+    private var missionControlHasVerifiedTarget = false
+    private var trackFlowTitlebarRect: CGRect = .zero
+    private var dockPreviewPanelRect: CGRect = .zero
+    private var splitDividerHotRect: CGRect = .zero
+    private var isRecordingShortcut = false
+    private var isFullscreenActive = false
+    private var cmdTabWindowCount = 0
+    private var cmdTabWindowCountEpoch: UInt64 = 0
+
+    private override init() {
+        super.init()
+    }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = DisplayCache.shared.refresh()
+
+        // 1. Global Carbon HotKeys
+        HotKeyCenter.shared.onAction = { action in
+            WindowEngine.shared.executeShortcut(action)
+        }
+        _ = HotKeyCenter.shared.reload()
+
+        // 2. Wire Settings -> DockLock prerequisite HUD
+        SettingsWindowController.shared.onRequestDockLockEnable = { displayUUID in
+            let ok = DockLockController.shared.attemptEnable(displayUUID: displayUUID)
+            if ok { self.publishTapPolicy() }
+            return ok
+        }
+
+        // 3. Wire dynamic policy publishers
+        WindowEngine.shared.onMaximizeUndoAvailabilityChanged = { [weak self] in
+            self?.publishTapPolicy()
+        }
+        TrackFlowCoordinator.shared.onTitlebarEligibilityChanged = { [weak self] _ in
+            guard let self else { return }
+            self.setTrackFlowTitlebarRect(TrackFlowCoordinator.shared.eligibleTitlebarRect)
+        }
+        MissionControlProController.shared.onMissionControlStateChanged = { [weak self] active in
+            guard let self else { return }
+            self.isMissionControlActive = active
+            if !active { self.missionControlHasVerifiedTarget = false }
+            self.publishTapPolicy()
+        }
+
+        // 4. Start self-registering & lifecycle modules
+        DragSnapCoordinator.shared.start()
+        TrackFlowCoordinator.shared.start()
+        CommandTabPlusController.shared.start()
+        MissionControlProController.shared.start()
+
+        // 5. Route shared EventHub intents & coalesced motion to remaining modules
+        intentHandlerID = EventHub.shared.addIntentHandler { intent in
+            CommandTabPlusController.shared.handleIntent(intent)
+            MissionControlProController.shared.handleIntent(intent)
+            DockPreviewController.shared.handleIntent(intent)
+            SplitDividerController.shared.handleIntent(intent)
+            if case .mouseDown(let loc, let mods, _, _) = intent {
+                FlickDockController.shared.handleMouseDown(location: loc, modifiers: mods)
+            }
+        }
+        motionHandlerID = EventHub.shared.addMotionHandler { motion in
+            MissionControlProController.shared.handleMotion(motion)
+            DockPreviewController.shared.handleMotion(motion)
+            SplitDividerController.shared.handleMotion(motion)
+        }
+
+        // 6. Native MenuBar & Onboarding
+        MenuBarController.shared.setup()
+        MenuBarController.shared.setVisible(SettingsStore.shared.config.showMenuBarIcon)
+        OnboardingWindowController.shared.showIfNeeded()
+
+        // 7. React to settings, display topology, space & frontmost-app fullscreen changes
+        let nc = NotificationCenter.default
+        let wnc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(forName: SettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                _ = HotKeyCenter.shared.reload()
+                MenuBarController.shared.setVisible(SettingsStore.shared.config.showMenuBarIcon)
+                self?.syncLaunchAtLogin()
+                self?.publishTapPolicy()
+            }
+        }
+        nc.addObserver(forName: DisplayCache.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshFullscreenSuspension()
+                self?.publishTapPolicy()
+            }
+        }
+        wnc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshFullscreenSuspension() }
+        }
+        wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshFullscreenSuspension() }
+        }
+
+        refreshFullscreenSuspension()
+        publishTapPolicy()
+        startEventHubOrWatchPermission()
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        permissionTimer?.invalidate()
+        if let id = intentHandlerID { EventHub.shared.removeHandler(id) }
+        if let id = motionHandlerID { EventHub.shared.removeHandler(id) }
+        DragSnapCoordinator.shared.stop()
+        TrackFlowCoordinator.shared.stop()
+        CommandTabPlusController.shared.stop()
+        MissionControlProController.shared.stop()
+        DockPreviewController.shared.hide()
+        SplitDividerController.shared.hide()
+        EventHub.shared.stop()
+        HotKeyCenter.shared.unregisterAll()
+    }
+
+    // MARK: - Policy Mutators for Feature Modules
+
+    public func setTrackFlowTitlebarRect(_ rect: CGRect) {
+        guard trackFlowTitlebarRect != rect else { return }
+        trackFlowTitlebarRect = rect
+        publishTapPolicy()
+    }
+
+    public func setDockPreviewPanelRect(_ rect: CGRect) {
+        guard dockPreviewPanelRect != rect else { return }
+        dockPreviewPanelRect = rect
+        publishTapPolicy()
+    }
+
+    public func setSplitDividerHotRect(_ rect: CGRect) {
+        guard splitDividerHotRect != rect else { return }
+        splitDividerHotRect = rect
+        publishTapPolicy()
+    }
+
+    public func setMissionControlVerifiedTarget(_ hasTarget: Bool) {
+        guard missionControlHasVerifiedTarget != hasTarget else { return }
+        missionControlHasVerifiedTarget = hasTarget
+        publishTapPolicy()
+    }
+
+    public func setRecordingShortcut(_ recording: Bool) {
+        guard isRecordingShortcut != recording else { return }
+        isRecordingShortcut = recording
+        HotKeyCenter.shared.setSuspended(recording)
+        publishTapPolicy()
+    }
+
+    public func setCmdTabWindowCount(_ count: Int, navEpoch: UInt64) {
+        let clamped = max(0, min(9, count))
+        guard cmdTabWindowCount != clamped || cmdTabWindowCountEpoch != navEpoch else { return }
+        cmdTabWindowCount = clamped
+        cmdTabWindowCountEpoch = navEpoch
+        publishTapPolicy()
+    }
+
+    public func publishTapPolicy() {
+        let cfg = SettingsStore.shared.config
+        let snap = DisplayCache.shared.snapshot
+        let prereqs = DisplayCache.shared.readDockLockPrerequisites()
+        let guards = DockLockPolicy.buildGuards(
+            snapshot: snap,
+            lockedDisplayUUID: cfg.dockLockDisplayUUID,
+            enabled: cfg.dockLockEnabled,
+            prerequisitesMet: prereqs.isSatisfied,
+            suspendedForFullscreen: isFullscreenActive
+        )
+        let undo = WindowEngine.shared.activeMaximizeUndo
+
+        policyGeneration &+= 1
+        let policy = TapPolicy(
+            generation: policyGeneration,
+            isReady: AXIsProcessTrusted(),
+            isRecordingShortcut: isRecordingShortcut,
+            edgeSnapEnabled: cfg.edgeSnapEnabled,
+            snapIslandEnabled: cfg.snapIslandEnabled,
+            aeroShakeEnabled: cfg.aeroShakeEnabled,
+            trackFlowEnabled: cfg.trackFlowEnabled,
+            dockPreviewEnabled: cfg.dockPreviewEnabled,
+            flickDockEnabled: cfg.flickDockEnabled,
+            dockLockEnabled: cfg.dockLockEnabled && prereqs.isSatisfied && !isFullscreenActive,
+            commandTabPlusEnabled: cfg.commandTabPlusEnabled,
+            cmdTabWindowCount: cmdTabWindowCount,
+            cmdTabWindowCountEpoch: cmdTabWindowCountEpoch,
+            missionControlProEnabled: cfg.missionControlProEnabled,
+            missionControlActive: isMissionControlActive,
+            missionControlHasVerifiedTarget: missionControlHasVerifiedTarget,
+            trackFlowTitlebarRect: trackFlowTitlebarRect,
+            dockPreviewPanelRect: dockPreviewPanelRect,
+            splitDividerHotRect: splitDividerHotRect,
+            maximizeUndoID: undo?.id ?? 0,
+            maximizeUndoCommittedAt: undo?.committedAt ?? 0,
+            maximizeUndoDeadline: undo?.deadline ?? 0,
+            dockRevealGuards: guards,
+            dockHoverBounds: DisplayCache.shared.dockHoverZones()
+        )
+        EventHub.shared.publishPolicy(policy)
+    }
+
+    public func startEventHubOrWatchPermission() {
+        if AXIsProcessTrusted() {
+            EventHub.shared.start()
+            publishTapPolicy()
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+        } else if permissionTimer == nil {
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    if AXIsProcessTrusted() {
+                        self?.startEventHubOrWatchPermission()
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshFullscreenSuspension() {
+        let snap = DisplayCache.shared.snapshot
+        Task { @MainActor [weak self] in
+            let fs = await AXExecutor.shared.run {
+                AXExecutor.shared.focusedWindow(displays: snap)?.state.isFullscreen ?? false
+            }
+            guard let self, self.isFullscreenActive != fs else { return }
+            self.isFullscreenActive = fs
+            self.publishTapPolicy()
+        }
+    }
+
+    private func syncLaunchAtLogin() {
+        let enabled = SettingsStore.shared.config.launchAtLogin
+        do {
+            if enabled {
+                if SMAppService.mainApp.status != .enabled {
+                    try SMAppService.mainApp.register()
+                }
+            } else {
+                if SMAppService.mainApp.status == .enabled {
+                    try SMAppService.mainApp.unregister()
+                }
+            }
+        } catch {
+            // Ignored in unsigned debug builds.
+        }
+    }
+}

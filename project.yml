@@ -1,0 +1,94 @@
+name: Velo
+options:
+  bundleIdPrefix: com.velo
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    # Make generates under .build, while plain xcodegen uses the repository root.
+    VELO_PROJECT_ROOT_SUFFIX: ""
+    VELO_SOURCE_ROOT: "$(SRCROOT)${VELO_PROJECT_ROOT_SUFFIX}"
+    SWIFT_INCLUDE_PATHS: "$(VELO_SOURCE_ROOT)/Sources/VeloAtomics/include"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_ALLOWED: YES
+
+targets:
+  VeloCore:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/VeloCore
+    settings:
+      base:
+        PRODUCT_NAME: VeloCore
+        DEFINES_MODULE: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO
+
+  VeloCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/VeloCoreTests
+    dependencies:
+      - target: VeloCore
+    settings:
+      base:
+        TEST_HOST: ""
+        BUNDLE_LOADER: ""
+        GENERATE_INFOPLIST_FILE: YES
+
+  Velo:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/VeloApp
+      - path: Resources/AppIcon.icns
+        buildPhase: resources
+    dependencies:
+      - target: VeloCore
+      - sdk: ScreenCaptureKit.framework
+      - sdk: Carbon.framework
+      - sdk: ServiceManagement.framework
+    info:
+      path: Info.plist
+      properties:
+        CFBundleName: Velo
+        CFBundleDisplayName: Velo
+        CFBundleIdentifier: com.velo.app
+        CFBundleIconFile: AppIcon.icns
+        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.0.0"
+        LSApplicationCategoryType: public.app-category.productivity
+        LSUIElement: true
+        LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: "Copyright © 2026 Velo contributors."
+        NSPrincipalClass: NSApplication
+        NSScreenCaptureUsageDescription: "Velo 需要屏幕录制权限以生成 Dock 窗口预览与 Cmd-Tab Plus 实时缩略图。"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.velo.app
+        INFOPLIST_FILE: "$(VELO_SOURCE_ROOT)/Info.plist"
+
+schemes:
+  Velo:
+    build:
+      targets:
+        VeloCore: all
+        Velo: all
+        VeloCoreTests: [test]
+    test:
+      targets:
+        - VeloCoreTests
+  VeloCoreTests:
+    build:
+      targets:
+        VeloCore: all
+        VeloCoreTests: [test]
+    test:
+      targets:
+        - VeloCoreTests

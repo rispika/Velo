@@ -1,0 +1,554 @@
+import CoreGraphics
+import Foundation
+import XCTest
+import VeloCore
+
+final class VeloCoreTests: XCTestCase {
+
+    // MARK: - Fixtures
+
+    private func makeDualDisplayFixture() -> DisplaySnapshot {
+        let primary = DisplayInfo(
+            id: 1,
+            uuid: "UUID-PRIMARY",
+            bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 985),
+            workArea: CGRect(x: 0, y: 25, width: 1920, height: 985),
+            safeFrame: CGRect(x: 0, y: 38, width: 1920, height: 1042),
+            backingScale: 2.0,
+            dockEdge: .bottom,
+            stageManagerSide: .none,
+            isPrimary: true
+        )
+        let upper = DisplayInfo(
+            id: 2,
+            uuid: "UUID-UPPER",
+            bounds: CGRect(x: 240, y: -2560, width: 1440, height: 2560),
+            visibleFrame: CGRect(x: 240, y: -2535, width: 1440, height: 2535),
+            workArea: CGRect(x: 240, y: -2535, width: 1440, height: 2535),
+            safeFrame: CGRect(x: 240, y: -2560, width: 1440, height: 2560),
+            backingScale: 1.0,
+            dockEdge: .bottom,
+            stageManagerSide: .none,
+            isPrimary: false
+        )
+        let right = DisplayInfo(
+            id: 3,
+            uuid: "UUID-RIGHT",
+            bounds: CGRect(x: 1920, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 1920, y: 25, width: 2560, height: 1415),
+            workArea: CGRect(x: 1920, y: 25, width: 2560, height: 1415),
+            safeFrame: CGRect(x: 1920, y: 0, width: 2560, height: 1440),
+            backingScale: 2.0,
+            dockEdge: .bottom,
+            stageManagerSide: .none,
+            isPrimary: false
+        )
+        return DisplaySnapshot(generation: 1, primaryID: 1, appKitFlipY: 1080, displays: [primary, upper, right])
+    }
+
+    private func makeWindow(id: UInt32, pid: pid_t = 100, frame: CGRect, displayID: CGDirectDisplayID = 1) -> WindowDescriptor {
+        WindowDescriptor(
+            id: WindowID(cgWindowID: id, pid: pid),
+            owner: AppInstanceID(pid: pid, bundleID: "com.test.app\(pid)"),
+            cgID: id,
+            frame: frame,
+            title: "Win \(id)",
+            displayID: displayID
+        )
+    }
+
+    // MARK: - 1. Geometry & Stage Manager
+
+    func testQuartzAppKitRoundTripAcrossMultiDisplay() {
+        let flipY: CGFloat = 1080
+        let appKitUpper = CGRect(x: 240, y: 1080, width: 1440, height: 2560)
+        let quartzUpper = ScreenGeometry.appKitToQuartz(appKitUpper, appKitFlipY: flipY)
+        XCTAssertEqual(quartzUpper, CGRect(x: 240, y: -2560, width: 1440, height: 2560))
+        XCTAssertEqual(ScreenGeometry.quartzToAppKit(quartzUpper, appKitFlipY: flipY), appKitUpper)
+    }
+
+    func testStageManagerInsetNeverDoubleCounts() {
+        let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let visLeftDock = CGRect(x: 70, y: 25, width: 1850, height: 1055)
+        let (work1, side1) = ScreenGeometry.computeWorkArea(
+            bounds: bounds, visibleFrame: visLeftDock,
+            respectStageManager: true, stageManagerEnabled: true, stageManagerStripHidden: false,
+            dockEdge: .left, stripWidth: 172
+        )
+        XCTAssertEqual(side1, .right)
+        XCTAssertEqual(work1.maxX, 1920 - 172)
+
+        let visPreInset = CGRect(x: 100, y: 25, width: 1820, height: 985)
+        let (work2, side2) = ScreenGeometry.computeWorkArea(
+            bounds: bounds, visibleFrame: visPreInset,
+            respectStageManager: true, stageManagerEnabled: true, stageManagerStripHidden: false,
+            dockEdge: .bottom, stripWidth: 172
+        )
+        XCTAssertEqual(side2, .left)
+        XCTAssertEqual(work2.minX, 172)
+    }
+
+    func testDirectionalDisplayNeighbor() {
+        let snap = makeDualDisplayFixture()
+        XCTAssertEqual(snap.neighbor(from: 1, direction: .up)?.id, 2)
+        XCTAssertEqual(snap.neighbor(from: 1, direction: .right)?.id, 3)
+        XCTAssertEqual(snap.neighbor(from: 2, direction: .down)?.id, 1)
+    }
+
+    // MARK: - 2. Layouts, Single Shared Seam Gap, Cycling, Tiling & Reflow
+
+    func testAllLayoutsResolveCleanlyAndSharedSeamGapIsExact() {
+        let work = CGRect(x: 0, y: 25, width: 1920, height: 985)
+        let gap: CGFloat = 10
+
+        for layout in LayoutID.allCases {
+            let rect = layout.normalizedRect.resolved(in: work, gap: gap)
+            XCTAssertGreaterThanOrEqual(rect.width, 120)
+            XCTAssertGreaterThanOrEqual(rect.height, 80)
+            XCTAssertTrue(work.insetBy(dx: -1, dy: -1).contains(rect))
+        }
+
+        let left = LayoutID.leftHalf.normalizedRect.resolved(in: work, gap: gap)
+        let right = LayoutID.rightHalf.normalizedRect.resolved(in: work, gap: gap)
+        XCTAssertEqual(left.minX - work.minX, gap)
+        XCTAssertEqual(work.maxX - right.maxX, gap)
+        XCTAssertEqual(right.minX - left.maxX, gap)
+    }
+
+    func testSubsequentExecutionCycling() {
+        let snap = makeDualDisplayFixture()
+        let gap: CGFloat = 8
+        let work = snap.primary!.workArea
+
+        let w1 = makeWindow(id: 1, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+        let p1 = SnapPlanner.plan(action: .layout(.leftHalf, allowCycle: true), target: w1, displays: snap, gap: gap)!
+        XCTAssertEqual(p1.resolvedLayout, .leftHalf)
+
+        let w2 = makeWindow(id: 1, frame: p1.primaryPlacement!.targetFrame)
+        let p2 = SnapPlanner.plan(action: .layout(.leftHalf, allowCycle: true), target: w2, displays: snap, gap: gap)!
+        XCTAssertEqual(p2.resolvedLayout, .firstTwoThirds)
+
+        let w3 = makeWindow(id: 1, frame: p2.primaryPlacement!.targetFrame)
+        let p3 = SnapPlanner.plan(action: .layout(.leftHalf, allowCycle: true), target: w3, displays: snap, gap: gap)!
+        XCTAssertEqual(p3.resolvedLayout, .firstThird)
+        XCTAssertEqual(p3.primaryPlacement!.targetFrame, LayoutID.firstThird.normalizedRect.resolved(in: work, gap: gap))
+    }
+
+    func testVacantSlotsQuadSeamResizeAndMasterStackReflow() {
+        let snap = makeDualDisplayFixture()
+        let primary = snap.primary!
+        let gap: CGFloat = 8
+
+        let leftRect = LayoutID.leftHalf.normalizedRect.resolved(in: primary.workArea, gap: gap)
+        let wLeft = makeWindow(id: 10, frame: leftRect)
+        let vacant = SnapPlanner.vacantSlots(on: primary, visibleWindows: [wLeft], gap: gap)
+        XCTAssertTrue(vacant.contains(where: { $0.normalized == LayoutID.rightHalf.normalizedRect }))
+
+        let tl = makeWindow(id: 1, frame: LayoutID.topLeftQuarter.normalizedRect.resolved(in: primary.workArea, gap: gap))
+        let tr = makeWindow(id: 2, frame: LayoutID.topRightQuarter.normalizedRect.resolved(in: primary.workArea, gap: gap))
+        let bl = makeWindow(id: 3, frame: LayoutID.bottomLeftQuarter.normalizedRect.resolved(in: primary.workArea, gap: gap))
+        let br = makeWindow(id: 4, frame: LayoutID.bottomRightQuarter.normalizedRect.resolved(in: primary.workArea, gap: gap))
+        let quad = [tl, tr, bl, br]
+
+        let seams = SnapPlanner.detectSeams(on: primary, windows: quad, gap: gap)
+        let cross = seams.first { if case .intersection = $0.kind { return true }; return false }
+        XCTAssertNotNil(cross)
+
+        let resized = SnapPlanner.planSeamResize(
+            seam: cross!, delta: CGVector(dx: 100, dy: -60),
+            windows: quad, displays: snap, gap: gap
+        )
+        XCTAssertEqual(resized?.placements.count, 4)
+
+        // 3 survivors after closing one quad window -> master + 2-stack layout!
+        let reflow = SnapPlanner.planReflow(remaining: [tl, tr, br], display: primary, gap: gap, generation: 2)
+        XCTAssertEqual(reflow?.placements.count, 3)
+        XCTAssertEqual(reflow!.placements[0].targetFrame, LayoutID.leftHalf.normalizedRect.resolved(in: primary.workArea, gap: gap))
+        XCTAssertEqual(reflow!.placements[1].targetFrame, LayoutID.topRightQuarter.normalizedRect.resolved(in: primary.workArea, gap: gap))
+        XCTAssertEqual(reflow!.placements[2].targetFrame, LayoutID.bottomRightQuarter.normalizedRect.resolved(in: primary.workArea, gap: gap))
+    }
+
+    // MARK: - 3. WindowHistory & Verified Maximize 1s Esc-Undo Bounds
+
+    func testWindowHistoryAndMaximizeUndoLowerUpperBounds() {
+        var hist = WindowHistory()
+        let wid = WindowID(cgWindowID: 42, pid: 10)
+        let orig = CGRect(x: 100, y: 100, width: 700, height: 500)
+        let full = CGRect(x: 8, y: 33, width: 1904, height: 969)
+
+        hist.recordVerifiedSnap(windowID: wid, previousFrame: orig, appliedFrame: full, isMaximize: true, now: 11.0)
+        let undoID = hist.maximizeUndo!.id
+
+        // Keypress timestamp BEFORE maximize commit must be rejected!
+        XCTAssertNil(hist.consumeMaximizeUndo(now: 10.95, undoID: undoID))
+        // Wrong undo ID must be rejected!
+        XCTAssertNil(hist.consumeMaximizeUndo(now: 11.2, undoID: undoID + 99))
+        // Valid timestamp inside [11.0, 12.0] with matching ID succeeds!
+        let undo = hist.consumeMaximizeUndo(now: 11.6, undoID: undoID)
+        XCTAssertEqual(undo?.0, wid)
+        XCTAssertEqual(undo?.1, orig)
+        XCTAssertNil(hist.consumeMaximizeUndo(now: 11.7, undoID: undoID))
+
+        hist.recordVerifiedSnap(windowID: wid, previousFrame: orig, appliedFrame: full, isMaximize: true, now: 13.0)
+        XCTAssertNil(hist.consumeMaximizeUndo(now: 14.01))
+        XCTAssertNil(hist.maximizeUndo)
+    }
+
+    // MARK: - 4. TrackFlow FSM & Phase-Less Wheel Auto-Release
+
+    func testTrackFlowDirectionalTiersPinchStepBackAndDwell() {
+        var fsm = TrackFlowFSM()
+        _ = fsm.beginSession(now: 1.0, hasVacantSlots: true, phaseLessWheel: false)
+        let e1 = fsm.handleScroll(dx: -50, dy: 0, now: 1.05)
+        XCTAssertEqual(e1, [.updateHUD(tier: 1, selection: .layout(.leftHalf), haptic: true)])
+        let e2 = fsm.handleScroll(dx: -80, dy: 0, now: 1.10)
+        XCTAssertEqual(e2, [.updateHUD(tier: 2, selection: .layout(.firstTwoThirds), haptic: true)])
+
+        var pinchFSM = TrackFlowFSM()
+        _ = pinchFSM.beginSession(now: 2.0, hasVacantSlots: false, phaseLessWheel: false)
+        _ = pinchFSM.handleMagnify(delta: -0.22, now: 2.05)
+        _ = pinchFSM.handleMagnify(delta: -0.25, now: 2.10)
+        let p3 = pinchFSM.handleMagnify(delta: +0.20, now: 2.15)
+        XCTAssertEqual(p3, [.updateHUD(tier: 1, selection: .closeWindowStage, haptic: true)])
+        XCTAssertEqual(pinchFSM.endSession(), [.hideHUD, .commit(.closeWindowStage)])
+
+        let dwell = fsm.tick(now: 2.65)
+        XCTAssertEqual(dwell, [.hideHUD, .commit(.layout(.firstTwoThirds))])
+    }
+
+    func testPhaseLessWheelReleasesTapOwnershipAfterIdle() {
+        let ring = SPSCRingBuffer<TapIntent>(capacity: 64)
+        let motion = TripleBuffer<CoalescedMotion>(initial: CoalescedMotion())
+        var output = TapOutput(ring: ring, motionBox: motion)
+        var state = TapState()
+        let policy = TapPolicy(
+            generation: 1, isReady: true, trackFlowEnabled: true,
+            trackFlowTitlebarRect: CGRect(x: 100, y: 50, width: 600, height: 36)
+        )
+
+        // Start phase-less scroll on titlebar -> consumed
+        let d1 = EventRouter.route(
+            sample: InputSample(timestamp: 10.0, kind: .scrollWheel, location: CGPoint(x: 300, y: 65), deltaX: -20, scrollPhase: .none, isContinuousScroll: false),
+            policy: policy, state: &state, output: &output
+        )
+        XCTAssertEqual(d1, .consume)
+        XCTAssertTrue(state.isTrackFlowActive)
+
+        // After idle (>0.28s), scrolling off titlebar MUST emit .trackFlowEnd and pass through!
+        let d2 = EventRouter.route(
+            sample: InputSample(timestamp: 10.40, kind: .scrollWheel, location: CGPoint(x: 300, y: 400), deltaY: -30, scrollPhase: .none, isContinuousScroll: false),
+            policy: policy, state: &state, output: &output
+        )
+        XCTAssertEqual(d2, .pass)
+        XCTAssertFalse(state.isTrackFlowActive)
+        var intents: [TapIntent] = []
+        ring.drain { intents.append($0) }
+        XCTAssertTrue(intents.contains(where: { if case .trackFlowEnd = $0 { return true }; return false }))
+
+        // Sub-threshold phase-less wheel detent (selection == .none) MUST also close HUD on idle tick!
+        var idleFSM = TrackFlowFSM()
+        _ = idleFSM.beginSession(now: 1.0, hasVacantSlots: false, phaseLessWheel: true)
+        _ = idleFSM.handleScroll(dx: -5, dy: 0, now: 1.01) // below 24pt activation threshold
+        let idleEffects = idleFSM.tick(now: 1.35)
+        XCTAssertEqual(idleEffects, [.hideHUD])
+        XCTAssertEqual(idleFSM.phase, .cancelled)
+    }
+
+    // MARK: - 5. AeroShake, DragClassifier & DockLock Automatic Primary
+
+    func testAeroShakeAndDockLockAutomaticPrimary() {
+        let orig = CGRect(x: 200, y: 200, width: 800, height: 600)
+        XCTAssertEqual(DragClassifier.classify(initialFrame: orig, currentFrame: orig, pointerDelta: CGVector(dx: 40, dy: 0)), .nonWindow)
+        XCTAssertEqual(DragClassifier.classify(initialFrame: orig, currentFrame: CGRect(x: 200, y: 200, width: 840, height: 600), pointerDelta: CGVector(dx: 40, dy: 0)), .windowResize)
+        XCTAssertEqual(DragClassifier.classify(initialFrame: orig, currentFrame: CGRect(x: 210, y: 200, width: 800, height: 600), pointerDelta: CGVector(dx: 10, dy: 0)), .windowMove)
+
+        let snap = makeDualDisplayFixture()
+        // Automatic (`nil`) must resolve to primary display (id 1), so right display (id 3) gets a reveal guard!
+        let autoGuards = DockLockPolicy.buildGuards(
+            snapshot: snap, lockedDisplayUUID: nil,
+            enabled: true, prerequisitesMet: true, suspendedForFullscreen: false
+        )
+        XCTAssertTrue(autoGuards.contains { $0.displayID == 3 })
+        XCTAssertFalse(autoGuards.contains { $0.displayID == 1 })
+    }
+
+    func testAeroShakeRequiresRecentReversalsAndHonorsCooldown() {
+        var detector = AeroShakeDetector(requiredReversals: 2, minSwingDistance: 30, maxWindowSeconds: 0.5, cooldownSeconds: 1.0)
+        XCTAssertFalse(detector.record(x: 0, timestamp: 1.0))
+        XCTAssertFalse(detector.record(x: 10, timestamp: 1.05))
+        XCTAssertFalse(detector.record(x: 40, timestamp: 1.1))
+        XCTAssertFalse(detector.record(x: 0, timestamp: 1.2))
+        XCTAssertFalse(detector.record(x: 40, timestamp: 1.8))
+        XCTAssertTrue(detector.record(x: 0, timestamp: 1.9))
+
+        XCTAssertFalse(detector.record(x: 40, timestamp: 2.0))
+        XCTAssertFalse(detector.record(x: 0, timestamp: 2.1))
+        XCTAssertFalse(detector.record(x: 40, timestamp: 3.0))
+        XCTAssertTrue(detector.record(x: 0, timestamp: 3.1))
+    }
+
+    func testDockLockClampsDownwardMotionUntilPointerRetreats() {
+        let guards = DockLockPolicy.buildGuards(
+            snapshot: makeDualDisplayFixture(), lockedDisplayUUID: nil,
+            enabled: true, prerequisitesMet: true, suspendedForFullscreen: false
+        )
+        var isClamping = false
+        let bottomApproach = CGPoint(x: 2300, y: 1438)
+        let blocked = DockLockPolicy.evaluate(
+            previous: CGPoint(x: 2290, y: 1430), proposed: bottomApproach,
+            guards: guards, isClamping: &isClamping
+        )
+        XCTAssertEqual(blocked, CGPoint(x: 2300, y: 1432))
+        XCTAssertTrue(isClamping)
+
+        XCTAssertNil(DockLockPolicy.evaluate(
+            previous: blocked, proposed: CGPoint(x: 2300, y: 1428),
+            guards: guards, isClamping: &isClamping
+        ))
+        XCTAssertTrue(isClamping)
+
+        XCTAssertNil(DockLockPolicy.evaluate(
+            previous: blocked, proposed: CGPoint(x: 2300, y: 1416),
+            guards: guards, isClamping: &isClamping
+        ))
+        XCTAssertFalse(isClamping)
+    }
+
+    // MARK: - 6. Wait-Free TripleBuffer Concurrent Stress Test (ARC/COW Safety)
+
+    func testRingBufferMaintainsFIFOAcrossCapacityAndWraparound() {
+        let ring = SPSCRingBuffer<Int>(capacity: 9)
+        XCTAssertEqual(ring.capacity, 16)
+        for value in 0..<16 {
+            XCTAssertTrue(ring.push(value))
+        }
+        XCTAssertFalse(ring.push(-1))
+        XCTAssertEqual(ring.availableSpace, 0)
+
+        var received: [Int] = []
+        let hasMore = ring.drain(limit: 3) { received.append($0) }
+        XCTAssertTrue(hasMore)
+        XCTAssertEqual(received, [0, 1, 2])
+        XCTAssertEqual(ring.availableSpace, 3)
+        for value in 16..<19 {
+            XCTAssertTrue(ring.push(value))
+        }
+
+        let hasRemaining = ring.drain { received.append($0) }
+        XCTAssertFalse(hasRemaining)
+        XCTAssertEqual(received, Array(0..<19))
+        XCTAssertNil(ring.pop())
+        XCTAssertEqual(ring.availableSpace, 16)
+    }
+
+    func testTripleBufferConcurrentStressWithArrays() {
+        let box = TripleBuffer<TapPolicy>(initial: TapPolicy(generation: 0))
+        let iterations = 20_000
+        let done = expectation(description: "concurrent reader/writer")
+        done.expectedFulfillmentCount = 2
+
+        DispatchQueue.global(qos: .userInteractive).async {
+            for i in 1...iterations {
+                let p = TapPolicy(
+                    generation: UInt64(i),
+                    dockRevealGuards: [DockRevealGuard(displayID: 1, minX: 0, maxX: CGFloat(i), triggerY: 1070, bottomY: 1080, clampY: 1072)],
+                    dockHoverBounds: [CGRect(x: 0, y: 1000, width: 1920, height: 80)]
+                )
+                box.publish(p)
+            }
+            done.fulfill()
+        }
+
+        DispatchQueue.global(qos: .userInteractive).async {
+            var lastGen: UInt64 = 0
+            for _ in 0..<iterations {
+                let snap = box.readLatest()
+                XCTAssertGreaterThanOrEqual(snap.generation, lastGen, "TripleBuffer generation must be monotonic")
+                lastGen = snap.generation
+                if snap.generation > 0 {
+                    XCTAssertEqual(snap.dockRevealGuards.count, 1)
+                }
+            }
+            done.fulfill()
+        }
+
+        wait(for: [done], timeout: 5.0)
+    }
+
+    // MARK: - 7. Exclusive Split Divider, Shortcut Recorder Passthrough & Cmd-Tab Return/Number Ownership
+
+    func testSplitDividerExclusiveDragAndCmdTabReturn() {
+        let ring = SPSCRingBuffer<TapIntent>(capacity: 64)
+        let motion = TripleBuffer<CoalescedMotion>(initial: CoalescedMotion())
+        var output = TapOutput(ring: ring, motionBox: motion)
+        var state = TapState()
+
+        let hotRect = CGRect(x: 950, y: 400, width: 20, height: 80)
+        let policy = TapPolicy(generation: 1, isReady: true, splitDividerHotRect: hotRect)
+
+        // Clicking inside splitDividerHotRect must be consumed & emit splitDividerMouseDown (never DragSnap mouseDown!)
+        let dDown = EventRouter.route(
+            sample: InputSample(timestamp: 1.0, kind: .leftMouseDown, location: CGPoint(x: 960, y: 440)),
+            policy: policy, state: &state, output: &output
+        )
+        XCTAssertEqual(dDown, .consume)
+        XCTAssertTrue(state.isSplitDividerDragActive)
+        XCTAssertEqual(ring.pop(), .splitDividerMouseDown(location: CGPoint(x: 960, y: 440), timestamp: 1.0, generation: 1))
+
+        // Drag away and return to start within a single drain: tap tracks `didMove == true` authoritatively!
+        _ = EventRouter.route(
+            sample: InputSample(timestamp: 1.05, kind: .leftMouseDragged, location: CGPoint(x: 1120, y: 440)),
+            policy: policy, state: &state, output: &output
+        )
+        let dUp = EventRouter.route(
+            sample: InputSample(timestamp: 1.1, kind: .leftMouseUp, location: CGPoint(x: 960, y: 440)),
+            policy: policy, state: &state, output: &output
+        )
+        XCTAssertEqual(dUp, .consume)
+        XCTAssertFalse(state.isSplitDividerDragActive)
+        XCTAssertEqual(ring.pop(), .splitDividerMouseUp(location: CGPoint(x: 960, y: 440), didMove: true, timestamp: 1.1, generation: 1))
+
+        // ShortcutRecorder passthrough allows ⌘Tab to reach recorder
+        let recPolicy = TapPolicy(generation: 2, isReady: true, isRecordingShortcut: true, commandTabPlusEnabled: true)
+        let dRec = EventRouter.route(
+            sample: InputSample(timestamp: 2.0, kind: .keyDown, keyCode: EventRouter.kVK_Tab, modifiers: [.command]),
+            policy: recPolicy, state: &state, output: &output
+        )
+        XCTAssertEqual(dRec, .pass)
+        XCTAssertFalse(state.isCmdTabActive)
+
+        // Cmd-Tab dedicated navigation epoch: unrelated policy bumps NEVER satisfy a pending app switch!
+        let ctPolicyBefore = TapPolicy(generation: 3, isReady: true, commandTabPlusEnabled: true, cmdTabWindowCount: 2, cmdTabWindowCountEpoch: 0)
+        _ = EventRouter.route(
+            sample: InputSample(timestamp: 3.0, kind: .keyDown, keyCode: EventRouter.kVK_Tab, modifiers: [.command]),
+            policy: ctPolicyBefore, state: &state, output: &output
+        )
+        XCTAssertTrue(state.isCmdTabActive)
+        let openEpoch = state.cmdTabNavEpoch
+
+        // Unrelated policy bump (generation 99, but cmdTabWindowCountEpoch still 0 != openEpoch):
+        let ctPolicyUnrelatedBump = TapPolicy(generation: 99, isReady: true, commandTabPlusEnabled: true, cmdTabWindowCount: 2, cmdTabWindowCountEpoch: 0)
+        let dStaleNum = EventRouter.route(
+            sample: InputSample(timestamp: 3.02, kind: .keyDown, keyCode: 0x12, modifiers: [.command]),
+            policy: ctPolicyUnrelatedBump, state: &state, output: &output
+        )
+        XCTAssertEqual(dStaleNum, .consume)
+        XCTAssertTrue(state.isCmdTabActive, "Unrelated policy bump must NOT commit number key before app epoch matches")
+
+        // After MainActor publishes fresh window count with matching navEpoch:
+        let ctPolicyFresh = TapPolicy(generation: 100, isReady: true, commandTabPlusEnabled: true, cmdTabWindowCount: 2, cmdTabWindowCountEpoch: openEpoch)
+        let dInvalidNum = EventRouter.route(
+            sample: InputSample(timestamp: 3.05, kind: .keyDown, keyCode: 0x17, modifiers: [.command]),
+            policy: ctPolicyFresh, state: &state, output: &output
+        )
+        XCTAssertEqual(dInvalidNum, .consume)
+        XCTAssertTrue(state.isCmdTabActive, "Invalid number key must NOT drop Cmd-Tab tap ownership")
+        let dRet = EventRouter.route(
+            sample: InputSample(timestamp: 3.1, kind: .keyDown, keyCode: EventRouter.kVK_Return, modifiers: [.command]),
+            policy: ctPolicyFresh, state: &state, output: &output
+        )
+        XCTAssertEqual(dRet, .consume)
+        XCTAssertFalse(state.isCmdTabActive)
+    }
+
+    // MARK: - Settings and diagnostics
+
+    func testSettingsPersistAndImportUpdatesExclusionsAndShortcuts() throws {
+        let suite = "VeloCoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.config, VeloConfiguration())
+
+        let binding = ShortcutBinding(keyCode: 0x00, modifiers: [.control, .option])
+        var imported = VeloConfiguration()
+        imported.excludedBundleIDs = ["com.test.editor"]
+        imported.snapMargin = 16
+        imported.shortcuts = [ShortcutActionID.leftHalf.rawValue: binding]
+        try store.importJSON(JSONEncoder().encode(imported))
+
+        XCTAssertTrue(store.isExcluded(bundleID: "com.test.editor"))
+        XCTAssertFalse(store.isExcluded(bundleID: nil))
+        XCTAssertEqual(store.conflictingAction(for: binding, excluding: .rightHalf), .leftHalf)
+        XCTAssertNil(store.conflictingAction(for: binding, excluding: .leftHalf))
+        XCTAssertEqual(try JSONDecoder().decode(VeloConfiguration.self, from: store.exportJSON()), imported)
+
+        XCTAssertThrowsError(try store.importJSON(Data("{".utf8)))
+        XCTAssertEqual(store.config, imported)
+        let reopened = SettingsStore(defaults: defaults)
+        XCTAssertEqual(reopened.config, imported)
+        XCTAssertTrue(reopened.isExcluded(bundleID: "com.test.editor"))
+    }
+
+    func testTelemetrySummarizesLatencyAndCacheActivity() {
+        let telemetry = Telemetry()
+        let empty = telemetry.snapshot()
+        XCTAssertEqual(empty.totalTapEvents, 0)
+        XCTAssertEqual(empty.p99BucketMicros, 0)
+        XCTAssertEqual(empty.thumbnailHitRate, 0)
+
+        for _ in 0..<98 {
+            telemetry.recordTapCallback(microseconds: 10)
+        }
+        telemetry.recordTapCallback(microseconds: 25)
+        telemetry.recordTapCallback(microseconds: 70)
+        telemetry.recordTapDisabled()
+        telemetry.recordDroppedIntent()
+        telemetry.recordThumbnailHit()
+        telemetry.recordThumbnailMiss()
+        telemetry.setThumbnailCacheBytes(4096)
+
+        let summary = telemetry.snapshot()
+        XCTAssertEqual(summary.totalTapEvents, 100)
+        XCTAssertEqual(summary.avgCallbackMicros, 10.75)
+        XCTAssertEqual(summary.maxCallbackMicros, 70)
+        XCTAssertEqual(summary.p99BucketMicros, 25)
+        XCTAssertEqual(summary.tapDisableCount, 1)
+        XCTAssertEqual(summary.droppedIntents, 1)
+        XCTAssertEqual(summary.thumbnailHits, 1)
+        XCTAssertEqual(summary.thumbnailMisses, 1)
+        XCTAssertEqual(summary.thumbnailHitRate, 0.5)
+        XCTAssertEqual(summary.thumbnailBytesInCache, 4096)
+    }
+
+    // MARK: - Full Concrete Hot-Path Benchmark (TripleBuffer read + EventRouter + Telemetry)
+
+    func testFullConcreteCallbackHotPathUnder5Microseconds() {
+        let snap = makeDualDisplayFixture()
+        let guards = DockLockPolicy.buildGuards(
+            snapshot: snap, lockedDisplayUUID: "UUID-RIGHT",
+            enabled: true, prerequisitesMet: true, suspendedForFullscreen: false
+        )
+        let policyBox = TripleBuffer<TapPolicy>(initial: TapPolicy(
+            generation: 1, isReady: true,
+            dockPreviewEnabled: true, dockLockEnabled: true,
+            dockRevealGuards: guards,
+            dockHoverBounds: [CGRect(x: 0, y: 1010, width: 1920, height: 70)]
+        ))
+        let ring = SPSCRingBuffer<TapIntent>(capacity: 256)
+        let motionBox = TripleBuffer<CoalescedMotion>(initial: CoalescedMotion())
+        let telemetry = Telemetry()
+        var state = TapState()
+
+        let iterations = 100_000
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        for i in 0..<iterations {
+            let s0 = DispatchTime.now().uptimeNanoseconds
+            let policy = policyBox.readLatest()
+            var output = TapOutput(ring: ring, motionBox: motionBox)
+            let sample = InputSample(
+                timestamp: Double(i) * 0.008,
+                kind: .mouseMoved,
+                location: CGPoint(x: CGFloat(i % 1920), y: 500)
+            )
+            _ = EventRouter.route(sample: sample, policy: policy, state: &state, output: &output)
+            telemetry.recordTapCallback(microseconds: (DispatchTime.now().uptimeNanoseconds &- s0) / 1000)
+        }
+        let elapsedNS = DispatchTime.now().uptimeNanoseconds &- t0
+        let avgMicros = Double(elapsedNS) / Double(iterations) / 1000.0
+        print("[BENCH] Full concrete callback (TripleBuffer+Router+Telemetry) avg = \(String(format: "%.3f", avgMicros)) µs over \(iterations) events")
+        XCTAssertLessThan(avgMicros, 5.0)
+    }
+}

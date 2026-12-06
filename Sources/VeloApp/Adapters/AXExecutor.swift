@@ -156,6 +156,7 @@ public final class AXExecutor: @unchecked Sendable {
             kAXTitleAttribute as CFString,
             kAXSubroleAttribute as CFString,
             "AXFullScreen" as CFString,
+            kAXRoleAttribute as CFString,
         ]
         var valuesRef: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(window, attrs as CFArray, [], &valuesRef) == .success,
@@ -164,11 +165,23 @@ public final class AXExecutor: @unchecked Sendable {
             return nil
         }
 
+        // Reject non-window AX elements (e.g., Finder's desktop `AXScrollArea` entry in `AXWindows`).
+        if let role = values[6] as? String, !role.isEmpty, role != (kAXWindowRole as String) {
+            return nil
+        }
+
         let subrole = values[4] as? String
         if standardOnly && subrole != (kAXStandardWindowSubrole as String) {
             return nil
         }
-        if let subrole, subrole != (kAXStandardWindowSubrole as String)
+        let isFinder = owner.bundleID == "com.apple.finder"
+        if isFinder {
+            // Finder exposes its invisible Desktop container in `AXWindows` with empty/non-standard subrole.
+            guard subrole == (kAXStandardWindowSubrole as String)
+                || subrole == (kAXDialogSubrole as String) else {
+                return nil
+            }
+        } else if let subrole, subrole != (kAXStandardWindowSubrole as String)
             && subrole != (kAXDialogSubrole as String) && !subrole.isEmpty {
             return nil
         }
@@ -187,6 +200,16 @@ public final class AXExecutor: @unchecked Sendable {
         let fullscreen = (values[5] as? Bool) ?? false
 
         let cgID = cgWindowID(for: window)
+        if isFinder {
+            if let cgID {
+                // Exclude Finder's desktop icon layer (`kCGDesktopIconWindowLevel`) and non-normal helper layers.
+                if let layer = WindowIndex.shared.layerForCGWindow(cgID), layer != 0 {
+                    return nil
+                }
+            } else if !minimized && (title?.isEmpty ?? true) {
+                return nil
+            }
+        }
         let wid: WindowID
         if let cgID {
             wid = WindowID(cgWindowID: cgID, pid: owner.pid)

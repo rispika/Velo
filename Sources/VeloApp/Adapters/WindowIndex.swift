@@ -86,6 +86,15 @@ public final class WindowIndex: @unchecked Sendable {
         return CGRect(dictionaryRepresentation: dict)
     }
 
+    /// Cheap single-window layer probe (off-tap only) to filter desktop/overlay layers (e.g., Finder desktop).
+    public func layerForCGWindow(_ cgID: CGWindowID) -> Int? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], cgID) as? [[String: Any]],
+              let entry = list.first else {
+            return nil
+        }
+        return entry[kCGWindowLayer as String] as? Int
+    }
+
     /// Topmost normal window containing Quartz `point` (off-tap only).
     public func windowAt(point: CGPoint, displays: DisplaySnapshot) -> WindowDescriptor? {
         visibleWindows(displays: displays).first { desc in

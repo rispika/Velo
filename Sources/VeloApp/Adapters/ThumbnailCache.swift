@@ -163,13 +163,8 @@ public final class ThumbnailCache {
             guard let self else { return }
             defer { self.activeRefreshTask = nil }
             do {
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-                var map: [CGWindowID: SCWindow] = [:]
-                map.reserveCapacity(content.windows.count)
-                for win in content.windows {
-                    map[win.windowID] = win
-                }
-                self.cachedShareableWindows = map
+                let snapshot = try await Self.fetchShareableWindows()
+                self.cachedShareableWindows = snapshot.windows
                 self.lastContentRefresh = ProcessInfo.processInfo.systemUptime
             } catch {
                 // Keep existing map on transient ScreenCaptureKit error.
@@ -177,6 +172,23 @@ public final class ThumbnailCache {
         }
         activeRefreshTask = task
         await task.value
+    }
+
+    private struct ShareableWindowsBox: @unchecked Sendable {
+        let windows: [CGWindowID: SCWindow]
+    }
+
+    /// Runs `SCShareableContent` enumeration in a nonisolated context so the
+    /// result never crosses an actor boundary on older macOS 15 SDK toolchains
+    /// where `SCShareableContent` is not yet marked `Sendable`.
+    private nonisolated static func fetchShareableWindows() async throws -> ShareableWindowsBox {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        var map: [CGWindowID: SCWindow] = [:]
+        map.reserveCapacity(content.windows.count)
+        for win in content.windows {
+            map[win.windowID] = win
+        }
+        return ShareableWindowsBox(windows: map)
     }
 
     private func bucketKey(cgWindowID: CGWindowID, size: CGSize) -> CacheKey {

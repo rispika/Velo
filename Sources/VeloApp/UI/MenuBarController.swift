@@ -44,46 +44,46 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
         // MARK: Quick Snaps
         let snapMenu = NSMenu()
-        add(to: snapMenu, "左半屏")            { WindowEngine.shared.executeShortcut(.leftHalf) }
-        add(to: snapMenu, "右半屏")            { WindowEngine.shared.executeShortcut(.rightHalf) }
-        add(to: snapMenu, "上半屏")            { WindowEngine.shared.executeShortcut(.topHalf) }
-        add(to: snapMenu, "下半屏")            { WindowEngine.shared.executeShortcut(.bottomHalf) }
+        add(to: snapMenu, L10n.text("layout.leftHalf"))            { WindowEngine.shared.executeShortcut(.leftHalf) }
+        add(to: snapMenu, L10n.text("layout.rightHalf"))            { WindowEngine.shared.executeShortcut(.rightHalf) }
+        add(to: snapMenu, L10n.text("layout.topHalf"))            { WindowEngine.shared.executeShortcut(.topHalf) }
+        add(to: snapMenu, L10n.text("layout.bottomHalf"))            { WindowEngine.shared.executeShortcut(.bottomHalf) }
         snapMenu.addItem(.separator())
-        add(to: snapMenu, "最大化")            { WindowEngine.shared.executeShortcut(.maximize) }
-        add(to: snapMenu, "居中")              { WindowEngine.shared.executeShortcut(.center) }
-        add(to: snapMenu, "还原")              { WindowEngine.shared.executeShortcut(.restore) }
+        add(to: snapMenu, L10n.text("layout.maximize"))            { WindowEngine.shared.executeShortcut(.maximize) }
+        add(to: snapMenu, L10n.text("layout.center"))              { WindowEngine.shared.executeShortcut(.center) }
+        add(to: snapMenu, L10n.text("menu.restore"))              { WindowEngine.shared.executeShortcut(.restore) }
         snapMenu.addItem(.separator())
-        add(to: snapMenu, "移动到下个显示器")  { WindowEngine.shared.executeShortcut(.nextDisplay) }
-        add(to: snapMenu, "移动到上个显示器")  { WindowEngine.shared.executeShortcut(.previousDisplay) }
-        menu.addItem(submenuItem("快速分屏", menu: snapMenu))
+        add(to: snapMenu, L10n.text("shortcut.nextDisplay"))  { WindowEngine.shared.executeShortcut(.nextDisplay) }
+        add(to: snapMenu, L10n.text("shortcut.previousDisplay"))  { WindowEngine.shared.executeShortcut(.previousDisplay) }
+        menu.addItem(submenuItem(L10n.text("menu.quickSnap"), menu: snapMenu))
 
         // MARK: Smart Tiling
         let tileMenu = NSMenu()
-        add(to: tileMenu, "双列平铺")  { WindowEngine.shared.executeShortcut(.autoTileTwo) }
-        add(to: tileMenu, "三列平铺")  { WindowEngine.shared.executeShortcut(.autoTileThree) }
-        add(to: tileMenu, "四宫格平铺") { WindowEngine.shared.executeShortcut(.autoTileQuad) }
-        menu.addItem(submenuItem("智能多窗平铺", menu: tileMenu))
+        add(to: tileMenu, L10n.text("menu.tileTwo"))  { WindowEngine.shared.executeShortcut(.autoTileTwo) }
+        add(to: tileMenu, L10n.text("menu.tileThree"))  { WindowEngine.shared.executeShortcut(.autoTileThree) }
+        add(to: tileMenu, L10n.text("menu.tileQuad")) { WindowEngine.shared.executeShortcut(.autoTileQuad) }
+        menu.addItem(submenuItem(L10n.text("menu.smartTile"), menu: tileMenu))
 
         // MARK: Quick Actions
-        add(to: menu, "隐藏/恢复所有窗口") { WindowEngine.shared.executeShortcut(.hideAllWindows) }
-        add(to: menu, "隐藏其他窗口")     { WindowEngine.shared.executeShortcut(.hideOtherWindows) }
+        add(to: menu, L10n.text("shortcut.hideAllWindows")) { WindowEngine.shared.executeShortcut(.hideAllWindows) }
+        add(to: menu, L10n.text("shortcut.hideOtherWindows"))     { WindowEngine.shared.executeShortcut(.hideOtherWindows) }
 
         menu.addItem(.separator())
 
         // MARK: Feature Toggles
-        addToggle(to: menu, "边缘分屏",   keyPath: \.edgeSnapEnabled, config: cfg)
-        addToggle(to: menu, "悬浮分屏岛", keyPath: \.snapIslandEnabled, config: cfg)
+        addToggle(to: menu, L10n.text("snapping.edge"),   keyPath: \.edgeSnapEnabled, config: cfg)
+        addToggle(to: menu, L10n.text("snapping.island"), keyPath: \.snapIslandEnabled, config: cfg)
         addToggle(to: menu, "TrackFlow",  keyPath: \.trackFlowEnabled, config: cfg)
-        addToggle(to: menu, "Dock 预览",  keyPath: \.dockPreviewEnabled, config: cfg)
+        addToggle(to: menu, L10n.text("dock.preview"),  keyPath: \.dockPreviewEnabled, config: cfg)
         addToggle(to: menu, "Cmd-Tab Plus", keyPath: \.commandTabPlusEnabled, config: cfg)
 
         menu.addItem(.separator())
 
-        add(to: menu, "打开设置…", key: ",") { SettingsWindowController.shared.show() }
-        add(to: menu, "权限与引导…") { OnboardingWindowController.shared.show() }
+        add(to: menu, L10n.text("menu.settings"), key: ",") { SettingsWindowController.shared.show() }
+        add(to: menu, L10n.text("menu.onboarding")) { OnboardingWindowController.shared.show() }
 
         menu.addItem(.separator())
-        add(to: menu, "退出 Velo", key: "q") { NSApplication.shared.terminate(nil) }
+        add(to: menu, L10n.text("menu.quit"), key: "q") { NSApplication.shared.terminate(nil) }
     }
 
     private func submenuItem(_ title: String, menu: NSMenu) -> NSMenuItem {

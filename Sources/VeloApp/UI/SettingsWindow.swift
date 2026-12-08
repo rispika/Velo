@@ -80,9 +80,12 @@ public final class SettingsWindowController: NSObject {
 
     public func show() {
         if window == nil {
-            let vc = NSHostingController(rootView: SettingsRootView())
+            let root = SettingsRootView(onLanguageChange: { [weak self] in
+                self?.window?.title = L10n.text("settings.title")
+            })
+            let vc = NSHostingController(rootView: root)
             let win = NSWindow(contentViewController: vc)
-            win.title = "设置"
+            win.title = L10n.text("settings.title")
             win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             win.contentMinSize = NSSize(width: 720, height: 480)
             win.setContentSize(NSSize(width: 760, height: 540))
@@ -104,14 +107,14 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general:      return "通用"
-        case .shortcuts:    return "布局与快捷键"
-        case .snapping:     return "分屏与悬浮岛"
+        case .general:      return L10n.text("settings.general")
+        case .shortcuts:    return L10n.text("settings.shortcuts")
+        case .snapping:     return L10n.text("settings.snapping")
         case .trackFlow:    return "TrackFlow"
-        case .dock:         return "Dock 增强"
-        case .switcher:     return "Cmd-Tab 与调度中心"
-        case .exclusions:   return "排除应用"
-        case .diagnostics:  return "性能与诊断"
+        case .dock:         return L10n.text("dock.title")
+        case .switcher:     return L10n.text("settings.switcher")
+        case .exclusions:   return L10n.text("settings.exclusions")
+        case .diagnostics:  return L10n.text("settings.diagnostics")
         }
     }
 
@@ -130,6 +133,9 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 private struct SettingsRootView: View {
+    let onLanguageChange: () -> Void
+
+    @AppStorage(L10n.preferenceKey) private var language = VeloLanguage.system
     @StateObject private var viewModel = SettingsViewModel()
     @State private var selection: SettingsSection? = .general
 
@@ -139,10 +145,13 @@ private struct SettingsRootView: View {
                 Label(section.title, systemImage: section.icon)
                     .tag(section)
             }
+            .id(language)
             .navigationSplitViewColumnWidth(min: 176, ideal: 196)
         } detail: {
             detailView(for: selection ?? .general)
+                .id(language)
         }
+        .onChange(of: language) { _, _ in onLanguageChange() }
         .frame(minWidth: 720, minHeight: 480)
     }
 
@@ -192,16 +201,20 @@ private func boolToggle(_ title: String, _ keyPath: WritableKeyPath<VeloConfigur
 private struct GeneralSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
 
-    private static let accentPresets: [(String, String)] = [
-        ("蓝", "#0A84FF"), ("紫", "#BF5AF2"), ("粉", "#FF375F"),
-        ("橙", "#FF9F0A"), ("绿", "#30D158"), ("灰", "#98989D"),
+    private static let accentPresets: [(key: String, hex: String)] = [
+        ("color.blue", "#0A84FF"), ("color.purple", "#BF5AF2"), ("color.pink", "#FF375F"),
+        ("color.orange", "#FF9F0A"), ("color.green", "#30D158"), ("color.gray", "#98989D"),
     ]
 
     var body: some View {
         Form {
-            Section("启动与显示") {
-                boolToggle("登录时自动启动", \.launchAtLogin)
-                Toggle("在菜单栏显示图标", isOn: Binding(
+            Section {
+                LanguagePicker()
+            }
+
+            Section(L10n.text("settings.startup")) {
+                boolToggle(L10n.text("settings.launchAtLogin"), \.launchAtLogin)
+                Toggle(L10n.text("settings.showMenuBarIcon"), isOn: Binding(
                     get: { viewModel.config.showMenuBarIcon },
                     set: { v in
                         viewModel.update { $0.showMenuBarIcon = v }
@@ -210,10 +223,10 @@ private struct GeneralSettingsView: View {
                 ))
             }
 
-            Section("分屏") {
+            Section(L10n.text("settings.snappingSection")) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("分屏边距")
+                        Text(L10n.text("settings.snapMargin"))
                         Spacer()
                         Text("\(Int(SettingsStore.shared.config.snapMargin)) pt")
                             .foregroundStyle(.secondary).monospacedDigit()
@@ -222,7 +235,7 @@ private struct GeneralSettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("边缘触发距离")
+                        Text(L10n.text("settings.edgeThreshold"))
                         Spacer()
                         Text("\(Int(SettingsStore.shared.config.edgeTriggerThreshold)) pt")
                             .foregroundStyle(.secondary).monospacedDigit()
@@ -231,11 +244,11 @@ private struct GeneralSettingsView: View {
                 }
             }
 
-            Section("外观与交互") {
+            Section(L10n.text("settings.appearance")) {
                 HStack(spacing: 12) {
-                    Text("强调色")
+                    Text(L10n.text("settings.accentColor"))
                     Spacer()
-                    ForEach(Self.accentPresets, id: \.1) { name, hex in
+                    ForEach(Self.accentPresets, id: \.hex) { key, hex in
                         Button {
                             viewModel.update { $0.accentHex = hex }
                         } label: {
@@ -251,20 +264,21 @@ private struct GeneralSettingsView: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .help(name)
+                        .help(L10n.text(key))
+                        .accessibilityLabel(L10n.text(key))
                     }
                 }
-                boolToggle("尊重台前调度（Stage Manager）", \.respectStageManager)
-                boolToggle("分屏动画", \.animateSnaps)
-                boolToggle("触感反馈", \.hapticsEnabled)
-                boolToggle("连续按键循环布局", \.subsequentCycleEnabled,
-                           hint: "重复触发同一快捷键时在宽度档位间平滑循环")
+                boolToggle(L10n.text("settings.respectStageManager"), \.respectStageManager)
+                boolToggle(L10n.text("settings.animateSnaps"), \.animateSnaps)
+                boolToggle(L10n.text("settings.haptics"), \.hapticsEnabled)
+                boolToggle(L10n.text("settings.cycleLayouts"), \.subsequentCycleEnabled,
+                           hint: L10n.text("settings.cycleLayouts.hint"))
             }
 
-            Section("数据") {
+            Section(L10n.text("settings.data")) {
                 HStack {
-                    Button("导出配置…") { exportConfig() }
-                    Button("导入配置…") { importConfig() }
+                    Button(L10n.text("settings.export")) { exportConfig() }
+                    Button(L10n.text("settings.import")) { importConfig() }
                     Spacer()
                 }
             }
@@ -276,11 +290,12 @@ private struct GeneralSettingsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "velo-config.json"
+        panel.prompt = L10n.text("action.save")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try SettingsStore.shared.exportJSON().write(to: url, options: .atomic)
         } catch {
-            NSAlert(error: error).runModal()
+            showConfigurationError(title: "settings.exportFailed", detail: "settings.exportFailed.hint")
         }
     }
 
@@ -288,13 +303,22 @@ private struct GeneralSettingsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url,
-              let data = try? Data(contentsOf: url) else { return }
+        panel.prompt = L10n.text("action.open")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try SettingsStore.shared.importJSON(data)
+            try SettingsStore.shared.importJSON(Data(contentsOf: url))
         } catch {
-            NSAlert(error: error).runModal()
+            showConfigurationError(title: "settings.importFailed", detail: "settings.importFailed.hint")
         }
+    }
+
+    private func showConfigurationError(title: String, detail: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.text(title)
+        alert.informativeText = L10n.text(detail)
+        alert.addButton(withTitle: L10n.text("action.ok"))
+        alert.runModal()
     }
 
     private static func color(hex: String) -> Color {
@@ -316,26 +340,26 @@ private struct ShortcutsSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @State private var query = ""
 
-    private static let groups: [(title: String, ids: [ShortcutActionID])] = [
-        ("布局", [
+    private static let groups: [(titleKey: String, ids: [ShortcutActionID])] = [
+        ("shortcuts.layouts", [
             .leftHalf, .rightHalf, .topHalf, .bottomHalf, .centerHalf,
             .maximize, .almostMaximize, .maximizeHeight, .center, .restore,
         ]),
-        ("分区、显示器与缩放", [
+        ("shortcuts.zones", [
             .firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds,
             .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
             .nextDisplay, .previousDisplay, .makeLarger, .makeSmaller,
         ]),
-        ("智能平铺", [.autoTileTwo, .autoTileThree, .autoTileQuad]),
-        ("快捷操作", [.hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
+        ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad]),
+        ("shortcuts.quickActions", [.hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
     ]
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                TextField("搜索快捷键…", text: $query)
+                TextField(L10n.text("shortcuts.search"), text: $query)
                     .textFieldStyle(.roundedBorder)
-                Button("恢复默认快捷键") {
+                Button(L10n.text("shortcuts.reset")) {
                     viewModel.update { $0.shortcuts = VeloConfiguration.defaultShortcuts() }
                 }
                 .controlSize(.small)
@@ -343,12 +367,12 @@ private struct ShortcutsSettingsView: View {
             .padding(10)
 
             List {
-                ForEach(Self.groups, id: \.title) { group in
+                ForEach(Self.groups, id: \.titleKey) { group in
                     let matches = group.ids.filter {
                         query.isEmpty || $0.displayName.localizedCaseInsensitiveContains(query)
                     }
                     if !matches.isEmpty {
-                        Section(group.title) {
+                        Section(L10n.text(group.titleKey)) {
                             ForEach(matches) { action in
                                 HStack {
                                     Text(action.displayName)
@@ -380,13 +404,13 @@ private struct ShortcutsSettingsView: View {
     }
 
     private var failedShortcutBadge: some View {
-        Text("注册失败/被系统占用")
+        Text(L10n.text("shortcuts.registrationFailed"))
             .font(.caption2)
             .foregroundStyle(.orange)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Color.orange.opacity(0.12), in: Capsule())
-            .help("该快捷键未能注册，可能被系统或其他应用占用")
+            .help(L10n.text("shortcuts.registrationFailed.hint"))
     }
 }
 
@@ -397,15 +421,15 @@ private struct SnappingSettingsView: View {
 
     var body: some View {
         Form {
-            Section("窗口吸附") {
-                boolToggle("边缘分屏", \.edgeSnapEnabled,
-                           hint: "拖动窗口到屏幕边缘时显示吸附预览并自动平铺")
-                boolToggle("拖动取消吸附", \.unsnapOnDragEnabled,
-                           hint: "从已吸附尺寸拖动时恢复原始窗口尺寸")
-                boolToggle("悬浮分屏岛", \.snapIslandEnabled,
-                           hint: "拖动至屏幕顶部呼出图标胶囊，含左右半屏、四宫格、上下半屏三组共 8 个布局区域")
+            Section(L10n.text("snapping.title")) {
+                boolToggle(L10n.text("snapping.edge"), \.edgeSnapEnabled,
+                           hint: L10n.text("snapping.edge.hint"))
+                boolToggle(L10n.text("snapping.unsnap"), \.unsnapOnDragEnabled,
+                           hint: L10n.text("snapping.unsnap.hint"))
+                boolToggle(L10n.text("snapping.island"), \.snapIslandEnabled,
+                           hint: L10n.text("snapping.island.hint"))
                 boolToggle("Aero Shake", \.aeroShakeEnabled,
-                           hint: "快速左右抖动窗口标题栏以隐藏/恢复其他应用")
+                           hint: L10n.text("snapping.aeroShake.hint"))
             }
         }
         .formStyle(.grouped)
@@ -419,20 +443,20 @@ private struct TrackFlowSettingsView: View {
 
     var body: some View {
         Form {
-            Section("TrackFlow 标题栏手势") {
-                boolToggle("启用 TrackFlow", \.trackFlowEnabled,
-                           hint: "在窗口标题栏上使用方向性滑动手势")
-                boolToggle("实时分屏分割条", \.splitDividerEnabled,
-                           hint: "TrackFlow 展开多窗布局时显示可拖拽分割条")
+            Section(L10n.text("trackFlow.title")) {
+                boolToggle(L10n.text("trackFlow.enable"), \.trackFlowEnabled,
+                           hint: L10n.text("trackFlow.enable.hint"))
+                boolToggle(L10n.text("trackFlow.divider"), \.splitDividerEnabled,
+                           hint: L10n.text("trackFlow.divider.hint"))
             }
 
-            Section("手势速查") {
-                gestureRow("标题栏双指滑动", "在标题栏上双指水平滑动切换候选窗口")
-                gestureRow("继续滑动", "展开多级候选列表")
-                gestureRow("向下划", "最小化当前窗口")
-                gestureRow("双指捏合", "关闭窗口；张开捏合退出应用")
-                gestureRow("双指张开", "切换全屏")
-                gestureRow("1 秒内按 Esc", "撤销最大化")
+            Section(L10n.text("trackFlow.gestures")) {
+                gestureRow(L10n.text("trackFlow.swipe"), L10n.text("trackFlow.swipe.hint"))
+                gestureRow(L10n.text("trackFlow.keepSwiping"), L10n.text("trackFlow.keepSwiping.hint"))
+                gestureRow(L10n.text("trackFlow.swipeDown"), L10n.text("trackFlow.swipeDown.hint"))
+                gestureRow(L10n.text("trackFlow.pinch"), L10n.text("trackFlow.pinch.hint"))
+                gestureRow(L10n.text("trackFlow.spread"), L10n.text("trackFlow.fullScreen"))
+                gestureRow(L10n.text("trackFlow.escape"), L10n.text("trackFlow.undoMaximize"))
             }
         }
         .formStyle(.grouped)
@@ -469,15 +493,15 @@ private struct DockSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Dock 增强") {
-                boolToggle("窗口悬停预览", \.dockPreviewEnabled,
-                           hint: "鼠标悬停 Dock 图标时显示窗口实时缩略图")
-                boolToggle("点击 Dock 图标切换显示/最小化", \.flickDockEnabled,
-                           hint: "点击前台应用的 Dock 图标将其最小化，再次点击恢复显示")
+            Section(L10n.text("dock.title")) {
+                boolToggle(L10n.text("dock.hoverPreview"), \.dockPreviewEnabled,
+                           hint: L10n.text("dock.hoverPreview.hint"))
+                boolToggle(L10n.text("dock.clickToggle"), \.flickDockEnabled,
+                           hint: L10n.text("dock.clickToggle.hint"))
             }
 
-            Section("Dock 锁定") {
-                Toggle("启用 Dock 锁定", isOn: Binding(
+            Section(L10n.text("dock.lock")) {
+                Toggle(L10n.text("dock.lock.enable"), isOn: Binding(
                     get: { viewModel.config.dockLockEnabled },
                     set: { newValue in
                         if newValue, let request = SettingsWindowController.shared.onRequestDockLockEnable {
@@ -490,19 +514,19 @@ private struct DockSettingsView: View {
                     }
                 ))
 
-                Picker("锁定到显示器", selection: displaySelection) {
-                    Text("自动（主显示器）").tag(String?.none)
+                Picker(L10n.text("dock.lock.display"), selection: displaySelection) {
+                    Text(L10n.text("dock.lock.auto")).tag(String?.none)
                     ForEach(displays) { display in
                         Text(displayTitle(display)).tag(Optional(display.uuid))
                     }
                 }
 
                 HStack(spacing: 8) {
-                    prereqBadge("Dock 位于底部", ok: prereqs.dockAtBottom)
-                    prereqBadge("已关闭自动隐藏", ok: prereqs.autoHideDisabled)
-                    prereqBadge("独立空间已开启", ok: prereqs.separateSpacesEnabled)
+                    prereqBadge(L10n.text("dock.lock.bottom"), ok: prereqs.dockAtBottom)
+                    prereqBadge(L10n.text("dock.lock.autoHideOff"), ok: prereqs.autoHideDisabled)
+                    prereqBadge(L10n.text("dock.lock.separateSpacesOn"), ok: prereqs.separateSpacesEnabled)
                     Spacer()
-                    Button("重新检测") { viewModel.refreshPrereqs() }
+                    Button(L10n.text("dock.lock.recheck")) { viewModel.refreshPrereqs() }
                         .controlSize(.small)
                 }
 
@@ -521,8 +545,10 @@ private struct DockSettingsView: View {
 
     private func displayTitle(_ display: DisplayInfo) -> String {
         let index = (displays.firstIndex { $0.id == display.id } ?? 0) + 1
-        let primary = display.isPrimary ? "（主）" : ""
-        return "显示器 \(index)\(primary) · \(Int(display.bounds.width))×\(Int(display.bounds.height))"
+        let primary = display.isPrimary ? L10n.text("display.primary") : ""
+        return L10n.format(
+            "display.label", index, primary, String(Int(display.bounds.width)), String(Int(display.bounds.height))
+        )
     }
 
     private func prereqBadge(_ title: String, ok: Bool) -> some View {
@@ -544,27 +570,27 @@ private struct SwitcherSettingsView: View {
     var body: some View {
         Form {
             Section("Cmd-Tab Plus") {
-                boolToggle("启用 Cmd-Tab Plus", \.commandTabPlusEnabled,
-                           hint: "增强型应用切换器，带实时窗口缩略图")
+                boolToggle(L10n.text("switcher.enable"), \.commandTabPlusEnabled,
+                           hint: L10n.text("switcher.enable.hint"))
             }
-            Section("快捷键图例") {
-                legendRow("⌘Tab", "打开切换器")
-                legendRow("⌘`", "在同应用窗口间循环")
-                legendRow("1 – 9", "直接跳转第 N 个候选")
-                legendRow("W", "关闭候选窗口")
-                legendRow("Q", "退出候选应用")
-                legendRow("H", "隐藏候选应用")
+            Section(L10n.text("switcher.keyboardShortcuts")) {
+                legendRow("⌘Tab", L10n.text("switcher.open"))
+                legendRow("⌘`", L10n.text("switcher.cycleWindows"))
+                legendRow("1 – 9", L10n.text("switcher.jump"))
+                legendRow("W", L10n.text("switcher.closeWindow"))
+                legendRow("Q", L10n.text("switcher.quitApp"))
+                legendRow("H", L10n.text("switcher.hideApp"))
             }
 
             Section("Mission Control Pro") {
-                boolToggle("启用 Mission Control Pro", \.missionControlProEnabled,
-                           hint: "增强型调度中心，支持窗口缩略图与快捷操作")
+                boolToggle(L10n.text("missionControl.enable"), \.missionControlProEnabled,
+                           hint: L10n.text("missionControl.enable.hint"))
             }
-            Section("Mission Control 快捷键") {
-                legendRow("×", "关闭窗口")
-                legendRow("⌘W", "关闭窗口")
-                legendRow("⌘Q", "退出应用")
-                legendRow("中键点击", "关闭窗口")
+            Section(L10n.text("missionControl.shortcuts")) {
+                legendRow("×", L10n.text("action.closeWindow"))
+                legendRow("⌘W", L10n.text("action.closeWindow"))
+                legendRow("⌘Q", L10n.text("action.quitApp"))
+                legendRow(L10n.text("missionControl.middleClick"), L10n.text("action.closeWindow"))
             }
         }
         .formStyle(.grouped)
@@ -591,20 +617,20 @@ private struct ExclusionsSettingsView: View {
     var body: some View {
         Form {
             Section {
-                boolToggle("排除全屏窗口", \.excludeFullscreen,
-                           hint: "全屏状态下的窗口不参与分屏与快捷键操作")
+                boolToggle(L10n.text("exclusions.fullScreen"), \.excludeFullscreen,
+                           hint: L10n.text("exclusions.fullScreen.hint"))
             }
 
-            Section("已排除的应用（\(excluded.count)）") {
+            Section(L10n.format("exclusions.count", excluded.count)) {
                 if excluded.isEmpty {
-                    Text("暂无排除项").foregroundStyle(.secondary)
+                    Text(L10n.text("exclusions.empty")).foregroundStyle(.secondary)
                 }
                 ForEach(excluded, id: \.self) { bundleID in
                     HStack {
                         Text(appName(for: bundleID))
                         Text(bundleID).font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Button("移除") { remove(bundleID) }
+                        Button(L10n.text("exclusions.remove")) { remove(bundleID) }
                             .controlSize(.small)
                     }
                 }
@@ -612,10 +638,10 @@ private struct ExclusionsSettingsView: View {
 
             Section {
                 HStack {
-                    Menu("＋ 添加运行中应用") {
+                    Menu(L10n.text("exclusions.addRunning")) {
                         let apps = WindowIndex.shared.regularRunningApps()
                         if apps.isEmpty {
-                            Text("无可用应用").disabled(true)
+                            Text(L10n.text("exclusions.noRunning")).disabled(true)
                         }
                         ForEach(apps, id: \.processIdentifier) { app in
                             if let bundleID = app.bundleIdentifier {
@@ -625,7 +651,7 @@ private struct ExclusionsSettingsView: View {
                             }
                         }
                     }
-                    Button("＋ 选择 App…") { chooseApp() }
+                    Button(L10n.text("exclusions.chooseApp")) { chooseApp() }
                     Spacer()
                 }
             }
@@ -655,6 +681,7 @@ private struct ExclusionsSettingsView: View {
     private func chooseApp() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
+        panel.prompt = L10n.text("action.choose")
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -675,44 +702,44 @@ private struct DiagnosticsSettingsView: View {
 
     var body: some View {
         Form {
-            Section("事件管道") {
-                metricRow("EventHub 状态", value: hubRunning ? "运行中" : "已停止",
+            Section(L10n.text("diagnostics.eventPipeline")) {
+                metricRow(L10n.text("diagnostics.hubStatus"), value: hubRunning ? L10n.text("diagnostics.running") : L10n.text("diagnostics.stopped"),
                           tint: hubRunning ? .green : .orange)
-                metricRow("Tap 事件总数", value: "\(telemetry.totalTapEvents)")
-                metricRow("平均回调耗时", value: String(format: "%.1f µs", telemetry.avgCallbackMicros))
-                metricRow("P99 回调耗时", value: "≤ \(telemetry.p99BucketMicros) µs")
-                metricRow("最大回调耗时", value: "\(telemetry.maxCallbackMicros) µs")
-                metricRow("Tap 禁用次数", value: "\(telemetry.tapDisableCount)",
+                metricRow(L10n.text("diagnostics.tapEvents"), value: "\(telemetry.totalTapEvents)")
+                metricRow(L10n.text("diagnostics.averageLatency"), value: String(format: "%.1f µs", telemetry.avgCallbackMicros))
+                metricRow(L10n.text("diagnostics.p99Latency"), value: "≤ \(telemetry.p99BucketMicros) µs")
+                metricRow(L10n.text("diagnostics.maxLatency"), value: "\(telemetry.maxCallbackMicros) µs")
+                metricRow(L10n.text("diagnostics.tapDisables"), value: "\(telemetry.tapDisableCount)",
                           tint: telemetry.tapDisableCount > 0 ? .orange : nil)
-                metricRow("丢弃意图数", value: "\(telemetry.droppedIntents)",
+                metricRow(L10n.text("diagnostics.droppedIntents"), value: "\(telemetry.droppedIntents)",
                           tint: telemetry.droppedIntents > 0 ? .orange : nil)
             }
 
-            Section("缩略图缓存") {
-                metricRow("命中率", value: String(format: "%.0f%%", telemetry.thumbnailHitRate * 100))
-                metricRow("缓存占用", value: String(format: "%.1f MB",
+            Section(L10n.text("diagnostics.thumbnailCache")) {
+                metricRow(L10n.text("diagnostics.hitRate"), value: String(format: "%.0f%%", telemetry.thumbnailHitRate * 100))
+                metricRow(L10n.text("diagnostics.cacheSize"), value: String(format: "%.1f MB",
                                                      Double(telemetry.thumbnailBytesInCache) / 1_048_576))
             }
 
-            Section("内存") {
-                metricRow("进程 RSS", value: String(format: "%.0f MB", telemetry.residentMemoryMB))
+            Section(L10n.text("diagnostics.memory")) {
+                metricRow(L10n.text("diagnostics.rss"), value: String(format: "%.0f MB", telemetry.residentMemoryMB))
             }
 
-            Section("系统权限") {
+            Section(L10n.text("permissions.title")) {
                 HStack {
-                    Label("辅助功能", systemImage: "accessibility")
+                    Label(L10n.text("permissions.accessibility"), systemImage: "accessibility")
                     Spacer()
                     permissionBadge(axTrusted)
-                    Button("打开系统设置") { openPrivacyPane("Privacy_Accessibility") }
+                    Button(L10n.text("permissions.openSettings")) { openPrivacyPane("Privacy_Accessibility") }
                         .controlSize(.small)
                 }
                 HStack {
-                    Label("屏幕录制", systemImage: "rectangle.dashed.badge.record")
+                    Label(L10n.text("permissions.screenRecording"), systemImage: "rectangle.dashed.badge.record")
                     Spacer()
                     permissionBadge(screenRecording)
-                    Button("请求授权") { ThumbnailCache.shared.requestScreenRecordingPermission() }
+                    Button(L10n.text("permissions.request")) { ThumbnailCache.shared.requestScreenRecordingPermission() }
                         .controlSize(.small)
-                    Button("打开系统设置") { openPrivacyPane("Privacy_ScreenCapture") }
+                    Button(L10n.text("permissions.openSettings")) { openPrivacyPane("Privacy_ScreenCapture") }
                         .controlSize(.small)
                 }
             }
@@ -741,7 +768,7 @@ private struct DiagnosticsSettingsView: View {
     }
 
     private func permissionBadge(_ granted: Bool) -> some View {
-        Text(granted ? "已授权" : "未授权")
+        Text(granted ? L10n.text("permissions.granted") : L10n.text("permissions.denied"))
             .font(.caption)
             .foregroundStyle(granted ? .green : .orange)
             .padding(.horizontal, 8)

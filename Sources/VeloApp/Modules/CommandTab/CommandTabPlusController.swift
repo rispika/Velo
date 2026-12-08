@@ -544,7 +544,7 @@ public final class CommandTabPlusController {
         winStack.translatesAutoresizingMaskIntoConstraints = false
         windowRow = winStack
 
-        let hint = NSTextField(labelWithString: "⌘Tab 切换应用 · ⌘` 切换窗口 · W 关闭 · Q 退出 · H 隐藏 · ⏎ 确认 · Esc 取消")
+        let hint = NSTextField(labelWithString: L10n.text("switcher.hint"))
         hint.textColor = .tertiaryLabelColor
         hint.font = .systemFont(ofSize: 11)
         hint.alignment = .center
@@ -590,7 +590,7 @@ public final class CommandTabPlusController {
 
         let list = Array(windows.prefix(9))
         if list.isEmpty {
-            let label = NSTextField(labelWithString: windowsPID == 0 ? "正在载入窗口…" : "该应用暂无可预览窗口")
+            let label = NSTextField(labelWithString: windowsPID == 0 ? L10n.text("switcher.loadingWindows") : L10n.text("switcher.noWindows"))
             label.textColor = .secondaryLabelColor
             label.font = .systemFont(ofSize: 12)
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -634,7 +634,7 @@ public final class CommandTabPlusController {
         icon.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(icon)
 
-        let name = NSTextField(labelWithString: app.localizedName ?? "App")
+        let name = NSTextField(labelWithString: app.localizedName ?? L10n.text("switcher.appFallback"))
         name.font = .systemFont(ofSize: 10, weight: .medium)
         name.textColor = .labelColor
         name.lineBreakMode = .byTruncatingTail
@@ -724,7 +724,7 @@ public final class CommandTabPlusController {
         title.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(title)
 
-        let minBadge = NSTextField(labelWithString: "最小化")
+        let minBadge = NSTextField(labelWithString: L10n.text("window.minimized"))
         minBadge.font = .systemFont(ofSize: 9, weight: .semibold)
         minBadge.textColor = .white
         minBadge.wantsLayer = true

@@ -4,6 +4,7 @@ options:
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
+  developmentLanguage: en
 
 settings:
   base:
@@ -47,7 +48,7 @@ targets:
     platform: macOS
     sources:
       - path: Sources/VeloApp
-      - path: Resources/AppIcon.icns
+      - path: Resources
         buildPhase: resources
     dependencies:
       - target: VeloCore
@@ -61,14 +62,14 @@ targets:
         CFBundleDisplayName: Velo
         CFBundleIdentifier: com.velo.app
         CFBundleIconFile: AppIcon.icns
-        CFBundleVersion: "1"
-        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.1.0"
         LSApplicationCategoryType: public.app-category.productivity
         LSUIElement: true
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: "Copyright © 2026 Velo contributors."
         NSPrincipalClass: NSApplication
-        NSScreenCaptureUsageDescription: "Velo 需要屏幕录制权限以生成 Dock 窗口预览与 Cmd-Tab Plus 实时缩略图。"
+        NSScreenCaptureUsageDescription: "Velo uses screen recording to show live window thumbnails in Dock Previews and Cmd-Tab Plus."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.velo.app

@@ -654,7 +654,7 @@ private final class DockPreviewCardView: NSView {
     private let appIconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let minimizedBadge = NSView()
-    private let minimizedBadgeLabel = NSTextField(labelWithString: "已最小化")
+    private let minimizedBadgeLabel = NSTextField(labelWithString: L10n.text("window.minimized"))
     private let closeButton = VeloCloseButton(style: .cardHeader)
     private let thumbnailContainer = NSView()
     private let thumbnailView = NSImageView()
@@ -751,7 +751,7 @@ private final class DockPreviewCardView: NSView {
 
         var titleMaxX = closeButton.frame.minX - 6
         if isMinimized {
-            let badgeW: CGFloat = 42
+            let badgeW = ceil(minimizedBadgeLabel.intrinsicContentSize.width) + 8
             let badgeH: CGFloat = 15
             minimizedBadge.frame = CGRect(
                 x: titleMaxX - badgeW,

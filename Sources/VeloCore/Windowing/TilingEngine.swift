@@ -423,10 +423,10 @@ public enum SnapPlanner {
         gap: CGFloat
     ) -> [VacantSlot] {
         let candidates: [(LayoutID, String)] = [
-            (.leftHalf, "左侧空位"), (.rightHalf, "右侧空位"),
-            (.topLeftQuarter, "左上空位"), (.topRightQuarter, "右上空位"),
-            (.bottomLeftQuarter, "左下空位"), (.bottomRightQuarter, "右下空位"),
-            (.firstThird, "左三分空位"), (.centerThird, "中三分空位"), (.lastThird, "右三分空位"),
+            (.leftHalf, "slot.leftHalf"), (.rightHalf, "slot.rightHalf"),
+            (.topLeftQuarter, "slot.topLeftQuarter"), (.topRightQuarter, "slot.topRightQuarter"),
+            (.bottomLeftQuarter, "slot.bottomLeftQuarter"), (.bottomRightQuarter, "slot.bottomRightQuarter"),
+            (.firstThird, "slot.firstThird"), (.centerThird, "slot.centerThird"), (.lastThird, "slot.lastThird"),
         ]
         let others = visibleWindows.compactMap { w -> CGRect? in
             guard w.id != targetID, w.state.isVisible, !w.state.isMinimized, let f = w.frame else { return nil }
@@ -437,7 +437,7 @@ public enum SnapPlanner {
         guard !others.isEmpty else { return [] }
 
         var slots: [VacantSlot] = []
-        for (layout, label) in candidates {
+        for (layout, labelKey) in candidates {
             let rect = layout.normalizedRect.resolved(in: display.workArea, gap: gap)
             let slotArea = rect.width * rect.height
             guard slotArea > 0 else { continue }
@@ -453,7 +453,7 @@ public enum SnapPlanner {
                     displayID: display.id,
                     normalized: layout.normalizedRect,
                     resolvedFrame: rect,
-                    label: label
+                    label: L10n.text(labelKey)
                 ))
             }
         }

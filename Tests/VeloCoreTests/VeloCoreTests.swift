@@ -5,6 +5,17 @@ import VeloCore
 
 final class VeloCoreTests: XCTestCase {
 
+    func testSystemLanguageUsesFirstSupportedPreference() {
+        XCTAssertEqual(VeloLanguage.system.resolved(preferredLanguages: ["fr", "zh-CN"]), .simplifiedChinese)
+        XCTAssertEqual(VeloLanguage.system.resolved(preferredLanguages: ["en-GB", "zh-CN"]), .english)
+        XCTAssertEqual(VeloLanguage.system.resolved(preferredLanguages: ["zh-Hant", "fr"]), .english)
+    }
+
+    func testManualLanguageOverridesSystemPreference() {
+        XCTAssertEqual(VeloLanguage.english.resolved(preferredLanguages: ["zh-CN"]), .english)
+        XCTAssertEqual(VeloLanguage.simplifiedChinese.resolved(preferredLanguages: ["en-GB"]), .simplifiedChinese)
+    }
+
     // MARK: - Fixtures
 
     private func makeDualDisplayFixture() -> DisplaySnapshot {

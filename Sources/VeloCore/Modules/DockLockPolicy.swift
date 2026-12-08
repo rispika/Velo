@@ -19,9 +19,9 @@ public struct DockLockPrerequisites: Sendable, Equatable {
 
     public var missingDescriptions: [String] {
         var out: [String] = []
-        if !dockAtBottom { out.append("将 Dock 放在屏幕底部") }
-        if !autoHideDisabled { out.append("关闭“自动隐藏和显示 Dock”") }
-        if !separateSpacesEnabled { out.append("开启“显示器具有单独的空间”（可能需要注销）") }
+        if !dockAtBottom { out.append(L10n.text("dock.lock.moveToBottom")) }
+        if !autoHideDisabled { out.append(L10n.text("dock.lock.disableAutoHide")) }
+        if !separateSpacesEnabled { out.append(L10n.text("dock.lock.enableSpacesWithLogout")) }
         return out
     }
 }

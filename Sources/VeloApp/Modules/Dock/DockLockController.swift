@@ -7,6 +7,7 @@ public final class DockLockController {
     public static let shared = DockLockController()
 
     private var hud: DockLockPrerequisitePanel?
+    private var hudLanguage: VeloLanguage?
 
     private init() {}
 
@@ -37,9 +38,12 @@ public final class DockLockController {
     }
 
     private func ensureHUD() -> DockLockPrerequisitePanel {
-        if let hud { return hud }
+        let language = L10n.language
+        if let hud, hudLanguage == language { return hud }
+        hud?.hidePanel()
         let panel = DockLockPrerequisitePanel()
         hud = panel
+        hudLanguage = language
         return panel
     }
 }
@@ -54,9 +58,9 @@ private final class DockLockPrerequisitePanel: NSPanel {
     }
 
     private let items: [ChecklistItem] = [
-        ChecklistItem(title: "Dock 位于屏幕底部", keyPath: \.dockAtBottom),
-        ChecklistItem(title: "关闭“自动隐藏和显示 Dock”", keyPath: \.autoHideDisabled),
-        ChecklistItem(title: "开启“显示器具有单独的空间”", keyPath: \.separateSpacesEnabled),
+        ChecklistItem(title: L10n.text("dock.lock.atScreenBottom"), keyPath: \.dockAtBottom),
+        ChecklistItem(title: L10n.text("dock.lock.disableAutoHide"), keyPath: \.autoHideDisabled),
+        ChecklistItem(title: L10n.text("dock.lock.enableSpaces"), keyPath: \.separateSpacesEnabled),
     ]
 
     private var iconViews: [NSImageView] = []
@@ -130,7 +134,7 @@ private final class DockLockPrerequisitePanel: NSPanel {
         content.layer?.borderWidth = 1
         content.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
 
-        let title = NSTextField(labelWithString: "启用 Dock Lock 前需要完成")
+        let title = NSTextField(labelWithString: L10n.text("dock.lock.requirements"))
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.textColor = .white
         title.alignment = .center
@@ -152,7 +156,7 @@ private final class DockLockPrerequisitePanel: NSPanel {
             content.addSubview(label)
         }
 
-        let button = NSButton(title: "打开系统设置", target: self, action: #selector(openSystemSettings))
+        let button = NSButton(title: L10n.text("permissions.openSettings"), target: self, action: #selector(openSystemSettings))
         button.bezelStyle = .rounded
         button.controlSize = .regular
         button.font = .systemFont(ofSize: 12, weight: .semibold)

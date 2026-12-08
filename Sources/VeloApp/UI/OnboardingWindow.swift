@@ -35,7 +35,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
             win.title = "Velo"
             win.styleMask = [.titled, .closable]
             win.isReleasedWhenClosed = false
-            win.setContentSize(NSSize(width: 460, height: 460))
+            win.setContentSize(NSSize(width: 520, height: 480))
             win.center()
             win.delegate = self
             window = win
@@ -79,6 +79,7 @@ private final class PermissionPoller: ObservableObject {
 }
 
 private struct OnboardingRootView: View {
+    @AppStorage(L10n.preferenceKey) private var language = VeloLanguage.system
     @State private var step = 0
     @StateObject private var poller = PermissionPoller()
 
@@ -90,6 +91,7 @@ private struct OnboardingRootView: View {
                 featureStep
             }
         }
+        .id(language)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -118,26 +120,29 @@ private struct OnboardingRootView: View {
     private var permissionStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("欢迎使用 Velo")
+                Text(L10n.text("onboarding.welcome"))
                     .font(.title2.weight(.semibold))
-                Text("原生 macOS 窗口管理：边缘分屏、悬浮分屏岛、TrackFlow、Dock 增强与 Cmd-Tab Plus。")
+                Text(L10n.text("onboarding.intro"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
 
+            LanguagePicker()
+                .fixedSize()
+
             VStack(spacing: 10) {
                 permissionRow(
-                    title: "辅助功能",
-                    detail: "用于全局快捷键、窗口移动与分屏布局",
+                    title: L10n.text("permissions.accessibility"),
+                    detail: L10n.text("onboarding.accessibilityDetail"),
                     granted: poller.axTrusted,
-                    requestTitle: "打开系统设置",
+                    requestTitle: L10n.text("permissions.openSettings"),
                     request: { openPrivacyPane("Privacy_Accessibility") }
                 )
                 permissionRow(
-                    title: "屏幕录制",
-                    detail: "用于 Dock 窗口预览与 Cmd-Tab Plus 实时缩略图",
+                    title: L10n.text("permissions.screenRecording"),
+                    detail: L10n.text("onboarding.screenRecordingDetail"),
                     granted: poller.screenRecording,
-                    requestTitle: "请求授权",
+                    requestTitle: L10n.text("permissions.request"),
                     request: {
                         ThumbnailCache.shared.requestScreenRecordingPermission()
                         openPrivacyPane("Privacy_ScreenCapture")
@@ -150,7 +155,7 @@ private struct OnboardingRootView: View {
 
             HStack {
                 Spacer()
-                Button("继续") { step = 1 }
+                Button(L10n.text("onboarding.continue")) { step = 1 }
                     .keyboardShortcut(.defaultAction)
                     .controlSize(.large)
             }
@@ -173,7 +178,7 @@ private struct OnboardingRootView: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(granted ? "已授权" : "未授权")
+            Text(granted ? L10n.text("permissions.granted") : L10n.text("permissions.denied"))
                 .font(.caption)
                 .foregroundStyle(granted ? .green : .orange)
             Button {
@@ -191,27 +196,27 @@ private struct OnboardingRootView: View {
 
     private var featureStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("核心功能")
+            Text(L10n.text("onboarding.features"))
                 .font(.title2.weight(.semibold))
 
             VStack(spacing: 10) {
-                featureRow("rectangle.split.2x1", "边缘分屏与悬浮分屏岛",
-                           "拖动到屏幕边缘或顶部即可平铺、填补空位")
-                featureRow("hand.draw", "TrackFlow 标题栏手势",
-                           "双指滑动切换窗口，捏合关闭，张开全屏")
-                featureRow("dock.rectangle", "Dock 增强",
-                           "悬停实时缩略图预览与防误触 Dock 锁定")
-                featureRow("square.grid.2x2", "Cmd-Tab Plus 与 Mission Control Pro",
-                           "缩略图切换器与增强型调度中心")
-                featureRow("keyboard", "46+ 布局与可自定义快捷键",
-                           "在设置中一键录制全局热键")
+                featureRow("rectangle.split.2x1", L10n.text("onboarding.snappingTitle"),
+                           L10n.text("onboarding.snappingDetail"))
+                featureRow("hand.draw", L10n.text("trackFlow.title"),
+                           L10n.text("onboarding.trackFlowDetail"))
+                featureRow("dock.rectangle", L10n.text("dock.title"),
+                           L10n.text("onboarding.dockDetail"))
+                featureRow("square.grid.2x2", L10n.text("onboarding.switcherTitle"),
+                           L10n.text("onboarding.switcherDetail"))
+                featureRow("keyboard", L10n.text("onboarding.shortcutsTitle"),
+                           L10n.text("onboarding.shortcutsDetail"))
             }
 
             Spacer()
 
             HStack {
                 Spacer()
-                Button("开始使用") {
+                Button(L10n.text("onboarding.start")) {
                     SettingsStore.shared.update { $0.hasCompletedOnboarding = true }
                     NSApp.keyWindow?.close()
                 }

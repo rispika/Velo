@@ -1,5 +1,6 @@
 import Cocoa
 import QuartzCore
+import VeloCore
 
 /// Shared macOS-native circular close button with mathematically centered vector `×` geometry.
 /// Avoids font-baseline drift and provides cohesive styling across Dock Preview and Mission Control.
@@ -39,7 +40,6 @@ public final class VeloCloseButton: NSView {
         if style == .cardHeader {
             setAccessibilityElement(true)
             setAccessibilityRole(.button)
-            setAccessibilityLabel("关闭窗口")
         }
         applyAppearance(animated: false)
         needsLayout = true
@@ -52,6 +52,10 @@ public final class VeloCloseButton: NSView {
     public override var isFlipped: Bool { true }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    public override func accessibilityLabel() -> String? {
+        style == .cardHeader ? L10n.text("action.closeWindow") : super.accessibilityLabel()
+    }
 
     public override func accessibilityPerformPress() -> Bool {
         guard let onClick else { return false }

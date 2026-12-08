@@ -23,20 +23,20 @@ private enum TrackFlowHUDGlyph {
 /// One selectable tile inside the TrackFlow HUD card grid.
 private struct TrackFlowHUDItem: Equatable {
     let selection: TrackFlowSelection
-    let label: String
+    let labelKey: String
     let layout: LayoutID?
     let glyph: TrackFlowHUDGlyph?
 
-    init(_ selection: TrackFlowSelection, label: String, layout: LayoutID) {
+    init(_ selection: TrackFlowSelection, labelKey: String, layout: LayoutID) {
         self.selection = selection
-        self.label = label
+        self.labelKey = labelKey
         self.layout = layout
         self.glyph = nil
     }
 
-    init(_ selection: TrackFlowSelection, label: String, glyph: TrackFlowHUDGlyph) {
+    init(_ selection: TrackFlowSelection, labelKey: String, glyph: TrackFlowHUDGlyph) {
         self.selection = selection
-        self.label = label
+        self.labelKey = labelKey
         self.layout = nil
         self.glyph = glyph
     }
@@ -45,39 +45,39 @@ private struct TrackFlowHUDItem: Equatable {
 private enum TrackFlowHUDItems {
     /// Tier 1: Halves / Maximize / Minimize / Quarters.
     static let tier1: [TrackFlowHUDItem] = [
-        .init(.layout(.leftHalf), label: "左半", layout: .leftHalf),
-        .init(.layout(.rightHalf), label: "右半", layout: .rightHalf),
-        .init(.layout(.maximize), label: "最大化", layout: .maximize),
-        .init(.minimize, label: "最小化", glyph: .minimize),
-        .init(.layout(.topLeftQuarter), label: "左上", layout: .topLeftQuarter),
-        .init(.layout(.topRightQuarter), label: "右上", layout: .topRightQuarter),
-        .init(.layout(.bottomLeftQuarter), label: "左下", layout: .bottomLeftQuarter),
-        .init(.layout(.bottomRightQuarter), label: "右下", layout: .bottomRightQuarter),
+        .init(.layout(.leftHalf), labelKey: "hud.leftHalf", layout: .leftHalf),
+        .init(.layout(.rightHalf), labelKey: "hud.rightHalf", layout: .rightHalf),
+        .init(.layout(.maximize), labelKey: "layout.maximize", layout: .maximize),
+        .init(.minimize, labelKey: "hud.minimize", glyph: .minimize),
+        .init(.layout(.topLeftQuarter), labelKey: "hud.topLeft", layout: .topLeftQuarter),
+        .init(.layout(.topRightQuarter), labelKey: "hud.topRight", layout: .topRightQuarter),
+        .init(.layout(.bottomLeftQuarter), labelKey: "hud.bottomLeft", layout: .bottomLeftQuarter),
+        .init(.layout(.bottomRightQuarter), labelKey: "hud.bottomRight", layout: .bottomRightQuarter),
     ]
 
     /// Tier 2: Two-Thirds / Thirds / Center.
     static let tier2: [TrackFlowHUDItem] = [
-        .init(.layout(.firstTwoThirds), label: "左2/3", layout: .firstTwoThirds),
-        .init(.layout(.lastTwoThirds), label: "右2/3", layout: .lastTwoThirds),
-        .init(.layout(.centerHalf), label: "中半", layout: .centerHalf),
-        .init(.layout(.center), label: "居中", layout: .center),
-        .init(.layout(.firstThird), label: "左1/3", layout: .firstThird),
-        .init(.layout(.lastThird), label: "右1/3", layout: .lastThird),
-        .init(.layout(.topHalf), label: "上半", layout: .topHalf),
-        .init(.layout(.bottomHalf), label: "下半", layout: .bottomHalf),
+        .init(.layout(.firstTwoThirds), labelKey: "hud.leftTwoThirds", layout: .firstTwoThirds),
+        .init(.layout(.lastTwoThirds), labelKey: "hud.rightTwoThirds", layout: .lastTwoThirds),
+        .init(.layout(.centerHalf), labelKey: "hud.centerHalf", layout: .centerHalf),
+        .init(.layout(.center), labelKey: "layout.center", layout: .center),
+        .init(.layout(.firstThird), labelKey: "hud.leftThird", layout: .firstThird),
+        .init(.layout(.lastThird), labelKey: "hud.rightThird", layout: .lastThird),
+        .init(.layout(.topHalf), labelKey: "hud.topHalf", layout: .topHalf),
+        .init(.layout(.bottomHalf), labelKey: "hud.bottomHalf", layout: .bottomHalf),
     ]
 
     /// Tier 3: Displays / Vacant slot / Sixths.
     static let tier3: [TrackFlowHUDItem] = [
-        .init(.previousDisplay, label: "上屏", glyph: .displayPrevious),
-        .init(.nextDisplay, label: "下屏", glyph: .displayNext),
-        .init(.vacantSlot(index: 0), label: "空位", glyph: .vacant),
-        .init(.layout(.almostMaximize), label: "近似", layout: .almostMaximize),
-        .init(.layout(.centerThird), label: "中三", layout: .centerThird),
-        .init(.layout(.topLeftSixth), label: "左上", layout: .topLeftSixth),
-        .init(.layout(.topRightSixth), label: "右上", layout: .topRightSixth),
-        .init(.layout(.bottomLeftSixth), label: "左下", layout: .bottomLeftSixth),
-        .init(.layout(.bottomRightSixth), label: "右下", layout: .bottomRightSixth),
+        .init(.previousDisplay, labelKey: "hud.previousDisplay", glyph: .displayPrevious),
+        .init(.nextDisplay, labelKey: "hud.nextDisplay", glyph: .displayNext),
+        .init(.vacantSlot(index: 0), labelKey: "hud.vacant", glyph: .vacant),
+        .init(.layout(.almostMaximize), labelKey: "hud.almostMaximize", layout: .almostMaximize),
+        .init(.layout(.centerThird), labelKey: "hud.centerThird", layout: .centerThird),
+        .init(.layout(.topLeftSixth), labelKey: "hud.topLeft", layout: .topLeftSixth),
+        .init(.layout(.topRightSixth), labelKey: "hud.topRight", layout: .topRightSixth),
+        .init(.layout(.bottomLeftSixth), labelKey: "hud.bottomLeft", layout: .bottomLeftSixth),
+        .init(.layout(.bottomRightSixth), labelKey: "hud.bottomRight", layout: .bottomRightSixth),
     ]
 
     static func items(for tier: Int) -> [TrackFlowHUDItem] {
@@ -145,7 +145,7 @@ private final class TrackFlowHUDCellView: NSView {
             .font: NSFont.systemFont(ofSize: 9, weight: .medium),
             .foregroundColor: isSelected ? NSColor.white : NSColor.white.withAlphaComponent(0.72),
         ]
-        let str = item.label as NSString
+        let str = L10n.text(item.labelKey) as NSString
         let s = str.size(withAttributes: attrs)
         str.draw(at: CGPoint(x: (bounds.width - s.width) / 2, y: 3), withAttributes: attrs)
     }
@@ -384,6 +384,7 @@ public final class TrackFlowHUD {
     public func show(at quartzAnchor: CGPoint, tier: Int, selection: TrackFlowSelection, previewQuartzFrame: CGRect?) {
         anchor = quartzAnchor
         applyState(tier: tier, selection: selection)
+        for cell in cells { cell.needsDisplay = true }
         if let previewQuartzFrame {
             previewPanel.show(quartzFrame: previewQuartzFrame)
         } else {
@@ -430,11 +431,11 @@ public final class TrackFlowHUD {
     private static func badgeConfig(for selection: TrackFlowSelection) -> (text: String, tint: NSColor)? {
         switch selection {
         case .closeWindowStage:
-            return ("松手关闭窗口 · 张开撤销", .systemOrange)
+            return (L10n.text("hud.close"), .systemOrange)
         case .quitAppStage:
-            return ("松手退出应用 · 张开退回", .systemRed)
+            return (L10n.text("hud.quit"), .systemRed)
         case .toggleFullscreen:
-            return ("全屏切换", .systemBlue)
+            return (L10n.text("hud.fullScreen"), .systemBlue)
         default:
             return nil
         }

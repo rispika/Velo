@@ -29,8 +29,8 @@ public struct ShortcutRecorderView: View {
     }
 
     private var label: String {
-        if isRecording { return "按下快捷键…" }
-        return binding?.displayLabel ?? "点击设置"
+        if isRecording { return L10n.text("shortcuts.recording") }
+        return binding?.displayLabel ?? L10n.text("shortcuts.record")
     }
 
     public var body: some View {
@@ -52,7 +52,7 @@ public struct ShortcutRecorderView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let conflict {
-                Text("与「\(conflict.displayName)」冲突")
+                Text(L10n.format("shortcuts.conflict", conflict.displayName))
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -73,7 +73,7 @@ public struct ShortcutRecorderView: View {
                         onChange(nil)
                     },
                     onMissingModifier: {
-                        modifierHint = "需要至少一个修饰键（⌘ ⌃ ⌥ ⇧）"
+                        modifierHint = L10n.text("shortcuts.modifierRequired")
                     }
                 )
                 .frame(width: 1, height: 1)

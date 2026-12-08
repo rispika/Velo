@@ -20,36 +20,36 @@ public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifia
 
     public var displayName: String {
         switch self {
-        case .leftHalf: return "左半屏"
-        case .rightHalf: return "右半屏"
-        case .topHalf: return "上半屏"
-        case .bottomHalf: return "下半屏"
-        case .centerHalf: return "居中半屏"
-        case .maximize: return "最大化"
-        case .almostMaximize: return "近似最大化"
-        case .maximizeHeight: return "高度最大化"
-        case .center: return "窗口居中"
-        case .restore: return "还原窗口"
-        case .firstThird: return "左三分之一"
-        case .centerThird: return "中三分之一"
-        case .lastThird: return "右三分之一"
-        case .firstTwoThirds: return "左三分之二"
-        case .lastTwoThirds: return "右三分之二"
-        case .topLeftQuarter: return "左上四分之一"
-        case .topRightQuarter: return "右上四分之一"
-        case .bottomLeftQuarter: return "左下四分之一"
-        case .bottomRightQuarter: return "右下四分之一"
-        case .nextDisplay: return "移动到下个显示器"
-        case .previousDisplay: return "移动到上个显示器"
-        case .makeLarger: return "放大窗口"
-        case .makeSmaller: return "缩小窗口"
-        case .autoTileTwo: return "智能双列平铺"
-        case .autoTileThree: return "智能三列平铺"
-        case .autoTileQuad: return "智能四宫格平铺"
-        case .hideAllWindows: return "隐藏/恢复所有窗口"
-        case .hideOtherWindows: return "隐藏其他窗口"
-        case .closeWindow: return "关闭当前窗口"
-        case .quitApp: return "退出当前应用"
+        case .leftHalf: return L10n.text("layout.leftHalf")
+        case .rightHalf: return L10n.text("layout.rightHalf")
+        case .topHalf: return L10n.text("layout.topHalf")
+        case .bottomHalf: return L10n.text("layout.bottomHalf")
+        case .centerHalf: return L10n.text("layout.centerHalf")
+        case .maximize: return L10n.text("layout.maximize")
+        case .almostMaximize: return L10n.text("layout.almostMaximize")
+        case .maximizeHeight: return L10n.text("layout.maximizeHeight")
+        case .center: return L10n.text("shortcut.center")
+        case .restore: return L10n.text("shortcut.restore")
+        case .firstThird: return L10n.text("layout.firstThird")
+        case .centerThird: return L10n.text("layout.centerThird")
+        case .lastThird: return L10n.text("layout.lastThird")
+        case .firstTwoThirds: return L10n.text("layout.firstTwoThirds")
+        case .lastTwoThirds: return L10n.text("layout.lastTwoThirds")
+        case .topLeftQuarter: return L10n.text("layout.topLeftQuarter")
+        case .topRightQuarter: return L10n.text("layout.topRightQuarter")
+        case .bottomLeftQuarter: return L10n.text("layout.bottomLeftQuarter")
+        case .bottomRightQuarter: return L10n.text("layout.bottomRightQuarter")
+        case .nextDisplay: return L10n.text("shortcut.nextDisplay")
+        case .previousDisplay: return L10n.text("shortcut.previousDisplay")
+        case .makeLarger: return L10n.text("shortcut.makeLarger")
+        case .makeSmaller: return L10n.text("shortcut.makeSmaller")
+        case .autoTileTwo: return L10n.text("shortcut.autoTileTwo")
+        case .autoTileThree: return L10n.text("shortcut.autoTileThree")
+        case .autoTileQuad: return L10n.text("shortcut.autoTileQuad")
+        case .hideAllWindows: return L10n.text("shortcut.hideAllWindows")
+        case .hideOtherWindows: return L10n.text("shortcut.hideOtherWindows")
+        case .closeWindow: return L10n.text("shortcut.closeWindow")
+        case .quitApp: return L10n.text("shortcut.quitApp")
         }
     }
 }
@@ -82,7 +82,7 @@ public struct ShortcutBinding: Sendable, Codable, Hashable {
         case 0x7D: return "↓"
         case 0x24: return "↩"
         case 0x33: return "⌫"
-        case 0x31: return "Space"
+        case 0x31: return L10n.text("shortcuts.space")
         case 0x18: return "+"
         case 0x1B: return "-"
         case 0x00: return "A"; case 0x0B: return "B"; case 0x08: return "C"; case 0x02: return "D"

@@ -55,24 +55,6 @@ targets:
       - sdk: ScreenCaptureKit.framework
       - sdk: Carbon.framework
       - sdk: ServiceManagement.framework
-    info:
-      path: Info.plist
-      properties:
-        CFBundleURLTypes:
-          - CFBundleURLName: com.velo.app.actions
-            CFBundleURLSchemes: [velo]
-        CFBundleName: Velo
-        CFBundleDisplayName: Velo
-        CFBundleIdentifier: com.velo.app
-        CFBundleIconFile: AppIcon.icns
-        CFBundleVersion: "2"
-        CFBundleShortVersionString: "1.1.0"
-        LSApplicationCategoryType: public.app-category.productivity
-        LSUIElement: true
-        LSMinimumSystemVersion: "14.0"
-        NSHumanReadableCopyright: "Copyright © 2026 Velo contributors."
-        NSPrincipalClass: NSApplication
-        NSScreenCaptureUsageDescription: "Velo uses screen recording to show live window thumbnails in Dock Previews and Cmd-Tab Plus."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.velo.app

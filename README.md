@@ -160,6 +160,6 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full technical architecture, co
 
 ## Contributing & License
 
-Contributions are welcome — please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. Security issues should be reported privately per [`SECURITY.md`](SECURITY.md). Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
+Contributions are welcome — please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. Security issues should be reported privately per [`SECURITY.md`](SECURITY.md). See [Versioning](VERSIONING.md) for release rules and checks. Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
 Velo is released under the [MIT License](LICENSE).

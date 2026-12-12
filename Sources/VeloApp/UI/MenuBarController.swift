@@ -75,11 +75,18 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(submenuItem(L10n.text("menu.smartTile"), menu: tileMenu))
 
-        let workspaces = NSMenu()
-        for workspace in WorkspaceController.shared.profiles {
-            add(to: workspaces, workspace.name) { WorkspaceController.shared.activate(workspace.name) }
+        let controller = WorkspaceController.shared
+        if controller.profiles.isEmpty {
+            add(to: menu, L10n.text("workspace.manage")) { SettingsWindowController.shared.showWorkspaces() }
+        } else {
+            let workspaces = NSMenu()
+            for workspace in controller.profiles {
+                add(to: workspaces, workspace.name, state: controller.active == workspace.name) {
+                    controller.activate(workspace.name)
+                }
+            }
+            menu.addItem(submenuItem(L10n.text("workspace.title"), menu: workspaces))
         }
-        menu.addItem(submenuItem(L10n.text("workspace.title"), menu: workspaces))
 
         let profiles = NSMenu()
         add(to: profiles, L10n.text("power.save")) { Task { await PowerController.shared.save(name: "") } }

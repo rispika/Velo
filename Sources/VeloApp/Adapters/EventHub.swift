@@ -224,7 +224,7 @@ public final class EventHub: @unchecked Sendable {
              .mouseDown(_, _, _, let g),
              .mouseUp(_, _, let g, _),
              .modifierBegin(_, _, let g),
-             .modifierEnd(_, let g),
+             .modifierEnd(_, let g), .modifierCancel(let g),
              .cmdTabSearch(_, let g),
              .cmdTabOpen(_, _, _, let g),
              .cmdTabStep(_, _, _, let g),

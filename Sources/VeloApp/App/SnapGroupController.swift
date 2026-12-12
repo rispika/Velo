@@ -13,7 +13,16 @@ final class SnapGroupController: NSObject {
     private lazy var saved = (try? JSONDecoder().decode([DisplayProfile].self,
         from: UserDefaults.standard.data(forKey: key) ?? Data())) ?? []
 
+    func disable() {
+        revision &+= 1
+        monitor?.cancel()
+        registry = SnapGroups()
+        pending.removeAll()
+        divider.removeAll()
+    }
+
     func placed(_ ids: Set<WindowID>, byDivider: Bool) {
+        guard SettingsStore.shared.config.power.snapGroups else { return }
         revision &+= 1
         pending.formUnion(ids)
         if byDivider { divider.formUnion(ids) }

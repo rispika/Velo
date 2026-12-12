@@ -211,6 +211,11 @@ public struct PowerOptions: Codable, Equatable, Sendable {
     public var optionTab = false
     public var bypassVM = true
     public var stash = false
+    private var groupsEnabled: Bool?
+    public var snapGroups: Bool {
+        get { groupsEnabled ?? true }
+        set { groupsEnabled = newValue }
+    }
 }
 
 public struct VeloConfiguration: Sendable, Codable, Equatable {

@@ -16,13 +16,31 @@ public struct WorkspaceProfile: Codable, Sendable, Equatable, Identifiable {
 
     public init(name: String, layouts: [DisplayProfile], island: IslandPreset,
                 focusApp: String, hideApps: String, mode: String) {
-        self.name = name
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.layouts = layouts
         self.island = island
         self.focusApp = focusApp.trimmingCharacters(in: .whitespacesAndNewlines)
         self.hideApps = hideApps.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0 != focusApp.trimmingCharacters(in: .whitespacesAndNewlines) }
         self.mode = mode.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var link: URL? {
+        guard Self.valid(name) else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "velo"
+        parts.host = "workspace"
+        parts.path = "/" + name
+        return parts.url
+    }
+
+    public func replacing(_ original: String?, in profiles: [Self]) -> [Self] {
+        guard Self.valid(name) else { return profiles }
+        var result = profiles.filter { $0.name != name || $0.name == original }
+        if let index = result.firstIndex(where: { $0.name == original }) {
+            result[index] = self
+        } else { result.append(self) }
+        return result
     }
 
     public func layout(for displays: DisplaySnapshot) -> DisplayProfile? {

@@ -4,6 +4,8 @@ import VeloCore
 @MainActor
 final class WorkspaceController: ObservableObject {
     static let shared = WorkspaceController()
+    static let focusFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/DoNotDisturb/DB/Assertions.json")
     private let key = "Velo.Workspaces"
     @Published private(set) var profiles: [WorkspaceProfile] = []
     @Published private(set) var active: String?
@@ -18,11 +20,14 @@ final class WorkspaceController: ObservableObject {
         monitor()
     }
 
-    func set(_ profile: WorkspaceProfile, remove: Bool = false) {
+    func set(_ profile: WorkspaceProfile, remove: Bool = false, replacing original: String? = nil) {
         guard WorkspaceProfile.valid(profile.name) else { return }
-        profiles.removeAll { $0.name == profile.name }
-        if !remove { profiles.append(profile) }
-        if active == profile.name { active = nil; switching?.cancel() }
+        if remove { profiles.removeAll { $0.name == profile.name } }
+        else { profiles = profile.replacing(original, in: profiles) }
+        if let active, active == profile.name || active == original {
+            switching?.cancel()
+            self.active = remove ? nil : profile.name
+        }
         UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: key)
         monitor()
     }
@@ -54,8 +59,7 @@ final class WorkspaceController: ObservableObject {
         guard profiles.contains(where: { !$0.mode.isEmpty }) else { return }
         observer = Task {
             var mapping = FocusMapping()
-            let file = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/DoNotDisturb/DB/Assertions.json")
+            let file = Self.focusFile
             while !Task.isCancelled {
                 let data = await Task.detached(priority: .utility) { try? Data(contentsOf: file) }.value
                 guard !Task.isCancelled else { return }

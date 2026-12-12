@@ -48,10 +48,9 @@ public final class WindowEngine {
         )
     }
 
-    func recordDrag(_ id: WindowID, from before: CGRect, to after: CGRect) {
-        _ = history.popRestoreFrame(for: id)
-        history.recordVerifiedSnap(windowID: id, previousFrame: before, appliedFrame: after,
-                                   isMaximize: false, now: ProcessInfo.processInfo.systemUptime)
+    func recordDrag(_ id: WindowID, from before: CGRect) {
+        history.recordDrag(windowID: id, previousFrame: before)
+        AppCoordinator.shared.publishTapPolicy()
     }
 
     public func beginDividerResize(_ plan: PlacementPlan, windows: [WindowDescriptor]) {

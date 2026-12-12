@@ -348,3 +348,18 @@
 "workspace.remove" = "移除关联";
 "shortcut.nextWorkspace" = "切换到下一工作区";
 "diagnostics.prewarm" = "Dock 预热命中 / 捕获次数";
+
+"ring.cancel" = "取消";
+"switcher.noMatches" = "没有匹配的窗口";
+"switcher.search" = "搜索应用和窗口";
+"settings.workspaces" = "工作区与快照";
+"workspace.manage" = "管理工作区…";
+"workspace.copy" = "复制 velo:// 链接";
+"workspace.invalid" = "名称不能包含斜杠（/）或控制字符。";
+"workspace.readable" = "Velo 可读取当前专注模式。";
+"workspace.unreadable" = "Velo 无法读取专注模式变化。请检查完全磁盘访问权限，仍可手动切换工作区。";
+"workspace.access" = "打开完全磁盘访问权限";
+"group.enabled" = "联动平铺组";
+"group.enabled.hint" = "切换窗口时同时前置相邻的平铺窗口。右键点按预览可整组最小化或解散分组。";
+"workspace.conflict" = "已有同名工作区，请换一个名称。";
+"workspace.cancel" = "取消编辑";

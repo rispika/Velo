@@ -58,6 +58,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.velo.app
+        # Keep release and build numbers in this plist (see VERSIONING.md).
         INFOPLIST_FILE: "$(VELO_SOURCE_ROOT)/Info.plist"
 
 schemes:

@@ -406,7 +406,7 @@ public final class SplitDividerController {
                 pendingCommitPlan = plan
             } else {
                 pendingCommitPlan = nil
-                Task { _ = await WindowEngine.shared.commit(plan: plan) }
+                Task { _ = await WindowEngine.shared.commit(plan: plan, byDivider: true) }
             }
         } else {
             // Live drag: raw AX writes off-main, no history/verification commit.
@@ -430,7 +430,7 @@ public final class SplitDividerController {
                 self.enqueueLiveResize(pending)
             } else if let commitPlan = self.pendingCommitPlan {
                 self.pendingCommitPlan = nil
-                _ = await WindowEngine.shared.commit(plan: commitPlan)
+                _ = await WindowEngine.shared.commit(plan: commitPlan, byDivider: true)
             }
         }
     }

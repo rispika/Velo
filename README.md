@@ -52,6 +52,14 @@ The Release microbenchmark checks a **mean below 5 µs** across 100,000 events. 
 
 The Quick Snap menu and shortcut recorder include quarter columns, three-quarter spans, sixths, ninths, and 10-point move and resize actions. Smart Tiling can place a main window next to two stacked windows. New actions start unbound. Reopen Velo.app to reach settings after hiding its menu bar icon.
 
+## Snap Groups, workspaces and the quick ring
+
+- Tile adjacent windows with Velo. Click a grouped card in Dock Preview or confirm a window in Cmd-Tab Plus to restore and raise the group. Right-click the card to minimize, ungroup or recall the last divider positions after retiling the same windows. Moving a window away removes it from the group.
+- Under **Snapping & Island → Workspaces**, attach one local snapshot per display setup and choose an island preset. Optionally list running apps to focus or hide by bundle ID. Switch via the menu bar, assign **Next workspace**, or run `open 'velo://workspace/Deep%20Work'`. Only open trusted links.
+- Enter a Focus identifier such as `com.apple.focus.work` or its suffix `Work` to opt into local Focus polling every five seconds. This depends on the undocumented macOS Assertions.json format. Missing access or unknown data leaves manual switching available. A custom Focus identifier may differ from its display name.
+- The quick ring is off by default. Choose a function key, hold over the target window, point and release. The center cancels. The upper corners maximize or move to the next display, and the lower corners select outer thirds. Use Fn if required by your keyboard.
+- With Dock previews and Screen Recording enabled, fast approaches can warm one visible window in the existing 8 MiB cache. Diagnostics counts fresh predicted images used by Dock cards against completed speculative captures.
+
 ## Power features and automation
 
 In **Snapping & Island**, enable drag anywhere (⌃⌥ to move, ⌃⌥⇧ to resize from the nearest corner), choose whether to include background windows, and select a standard, ultrawide or combined island. Assign shortcuts for 70/30, 30/70 and centered 25/50/25 tiling in **Layouts & Shortcuts**.

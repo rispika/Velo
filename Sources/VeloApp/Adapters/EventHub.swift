@@ -220,7 +220,8 @@ public final class EventHub: @unchecked Sendable {
 
     private static func isStalePreResetIntent(_ intent: TapIntent, resetGen: UInt64) -> Bool {
         switch intent {
-        case .mouseDown(_, _, _, let g),
+        case .ringBegin(_, let g), .ringEnd(_, let g),
+             .mouseDown(_, _, _, let g),
              .mouseUp(_, _, let g, _),
              .modifierBegin(_, _, let g),
              .modifierEnd(_, let g),

@@ -72,7 +72,37 @@ public final class DockPreviewController {
         }
     }
 
+    private var predictor = DockPrediction()
+    private var warming: Task<Void, Never>?
+
+    private func predict(_ motion: CoalescedMotion) {
+        let displays = DisplayCache.shared.snapshot
+        guard !isVisible, SettingsStore.shared.config.dockPreviewEnabled,
+              let screen = displays.display(containing: motion.location) else { return }
+        switch predictor.sample(motion, on: screen) {
+        case .keep: break
+        case .cancel: warming?.cancel()
+        case .warm(let point):
+            warming?.cancel()
+            guard ThumbnailCache.shared.hasScreenRecordingPermission else { return }
+            warming = Task {
+                let window = await Task.detached(priority: .utility) { () -> WindowDescriptor? in
+                    guard let item = DockInspector.shared.itemAt(quartzPoint: point, runningApplicationsOnly: true),
+                          let pid = item.runningPID,
+                          !SettingsStore.shared.isExcluded(bundleID: item.bundleID, in: .dock),
+                          let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+                    return WindowIndex.shared.visibleWindows(displays: displays).first { $0.owner.pid == app.processIdentifier }
+                }.value
+                guard !Task.isCancelled, let window, let id = window.cgID,
+                      !ThumbnailCache.shared.isWarmEntryFresh(for: id, targetSize: thumbnailTargetSize) else { return }
+                _ = await ThumbnailCache.shared.thumbnail(for: window, targetSize: thumbnailTargetSize,
+                                                           scale: screen.backingScale, prewarm: true)
+            }
+        }
+    }
+
     public func handleMotion(_ motion: CoalescedMotion) {
+        predict(motion)
         latestGeneration = max(latestGeneration, motion.generation)
         guard isVisible else { return }
         if let frame = panelFrameQuartz,
@@ -89,6 +119,8 @@ public final class DockPreviewController {
     }
 
     public func hide() {
+        warming?.cancel()
+        predictor = DockPrediction()
         hoverEpoch &+= 1
         hoverTimer?.invalidate()
         hoverTimer = nil
@@ -366,6 +398,7 @@ public final class DockPreviewController {
 
     private func makeCard(window: WindowDescriptor, frame: CGRect, scale: CGFloat) -> DockPreviewCardView {
         let card = DockPreviewCardView(frame: frame, window: window)
+        SnapGroupController.shared.attach(to: card, id: window.id)
         card.onActivate = { [weak self] win in
             self?.activate(window: win)
         }
@@ -395,7 +428,7 @@ public final class DockPreviewController {
         card.setAppIcon(fallback)
         card.setThumbnail(fallback, isFallbackIcon: true)
         guard let cgID = window.cgID, cgID != 0 else { return }
-        let warm = ThumbnailCache.shared.cachedThumbnail(for: cgID, targetSize: targetSize)
+        let warm = ThumbnailCache.shared.cachedThumbnail(for: cgID, targetSize: targetSize, dock: true)
         if let warm { card.setThumbnail(warm, isFallbackIcon: false) }
         // A warm-but-stale entry still gets an async refresh kicked off.
         guard warm == nil || !ThumbnailCache.shared.isWarmEntryFresh(for: cgID, targetSize: targetSize) else { return }
@@ -414,7 +447,7 @@ public final class DockPreviewController {
 
     private func activate(window: WindowDescriptor) {
         Task { @MainActor in
-            _ = await WindowEngine.shared.executeCommand(.focus(window.id))
+            await SnapGroupController.shared.activate(window.id)
             hide()
         }
     }
@@ -704,7 +737,8 @@ private final class DockPreviewCardView: NSView {
         titleLabel.maximumNumberOfLines = 1
         let fallbackName = NSRunningApplication(processIdentifier: descriptor.owner.pid)?.localizedName
             ?? descriptor.owner.bundleID
-        titleLabel.stringValue = descriptor.title.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName
+        titleLabel.stringValue = SnapGroupController.shared.badge(descriptor.id) +
+            (descriptor.title.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName)
         addSubview(titleLabel)
 
         minimizedBadge.wantsLayer = true

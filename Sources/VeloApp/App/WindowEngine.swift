@@ -60,9 +60,10 @@ public final class WindowEngine {
 
     /// Apply a pre-planned `PlacementPlan` off-main via per-PID striped `AXExecutor` and commit verified history.
     @discardableResult
-    public func commit(plan: PlacementPlan) async -> Bool {
+    public func commit(plan: PlacementPlan, byDivider: Bool = false) async -> Bool {
         let verified = await AXExecutor.shared.applyAsync(plan: plan)
         guard !verified.isEmpty else { return false }
+        SnapGroupController.shared.placed(Set(verified.map { $0.0 }), byDivider: byDivider)
         let now = ProcessInfo.processInfo.systemUptime
         var maximized = false
         for (wid, before, after, isMax) in verified {
@@ -225,6 +226,7 @@ public final class WindowEngine {
                 return
             }
             switch action {
+            case .nextWorkspace: WorkspaceController.shared.next()
             case .stashLeft: await PowerController.shared.run(.stash(.left))
             case .stashRight: await PowerController.shared.run(.stash(.right))
             case .stashBottom: await PowerController.shared.run(.stash(.bottom))

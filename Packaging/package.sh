@@ -2,8 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-version=${1:-$(plutil -extract CFBundleShortVersionString raw Info.plist)}
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected X.Y.Z" >&2; exit 1; }
+Packaging/check-version.sh
+version=$(cat VERSION)
+[[ $# -eq 0 || "$1" == "$version" ]] || { echo "Expected release $version" >&2; exit 1; }
 out="$PWD/.build/release/$version"
 mkdir -p "$out"
 work=$(mktemp -d)
@@ -21,7 +22,7 @@ xcodebuild -project .build/Velo.xcodeproj -scheme Velo -configuration Release \
 mkdir "$work/image"
 app="$work/image/Velo.app"
 ditto .build/Universal/Build/Products/Release/Velo.app "$app"
-plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+Packaging/check-version.sh "$app/Contents/Info.plist"
 architectures=$(lipo -archs "$app/Contents/MacOS/Velo")
 for arch in arm64 x86_64; do
     [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch" >&2; exit 1; }

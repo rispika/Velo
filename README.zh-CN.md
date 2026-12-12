@@ -146,7 +146,7 @@ Velo 完全在本地运行，不发起任何网络请求、不收集分析数据
 
 ## 贡献与许可证
 
-欢迎贡献代码——请先阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。安全问题请按照 [`SECURITY.md`](SECURITY.md) 私下报告。版本历史见 [`CHANGELOG.md`](CHANGELOG.md)。
+欢迎贡献代码——请先阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。安全问题请按照 [`SECURITY.md`](SECURITY.md) 私下报告。版本规则与校验步骤见[版本规范](VERSIONING.md)。版本历史见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 Velo 基于 [MIT 许可证](LICENSE) 开源发布。
 

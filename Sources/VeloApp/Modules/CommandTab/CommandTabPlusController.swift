@@ -375,7 +375,7 @@ public final class CommandTabPlusController {
         rebuildContent()
     }
 
-    private func dismiss() {
+    func dismiss() {
         flat = false
         loadingFlat = false
         pendingCommit = false
@@ -506,7 +506,7 @@ public final class CommandTabPlusController {
             let win = windows[selectedWindowIndex]
             dismiss()
             NSRunningApplication(processIdentifier: win.owner.pid)?.unhide()
-            Task { await WindowEngine.shared.executeCommand(.focus(win.id)) }
+            Task { await SnapGroupController.shared.activate(win.id) }
             return
         }
         guard let app = currentApp() else { dismiss(); return }
@@ -530,7 +530,7 @@ public final class CommandTabPlusController {
             let wins = resolved ?? []
             if !wins.isEmpty {
                 let win = wins[min(winIndex, wins.count - 1)]
-                _ = await WindowEngine.shared.executeCommand(.focus(win.id))
+                await SnapGroupController.shared.activate(win.id)
             } else if let live = NSRunningApplication(processIdentifier: pid) {
                 live.activate(options: [.activateAllWindows])
             }
@@ -548,7 +548,7 @@ public final class CommandTabPlusController {
         if app.isHidden { app.unhide() }
         dismiss()
         Task { @MainActor in
-            _ = await WindowEngine.shared.executeCommand(.focus(win.id))
+            await SnapGroupController.shared.activate(win.id)
         }
     }
 
@@ -795,6 +795,7 @@ public final class CommandTabPlusController {
 
     private func makeWindowCard(_ win: WindowDescriptor, index: Int) -> WindowCardView {
         let card = WindowCardView()
+        SnapGroupController.shared.attach(to: card, id: win.id)
         card.wantsLayer = true
         card.layer?.cornerRadius = 10
         card.layer?.borderWidth = 2
@@ -837,7 +838,8 @@ public final class CommandTabPlusController {
         card.addSubview(badge)
 
         let caption = win.title?.isEmpty == false ? win.title! : win.owner.bundleID
-        let title = NSTextField(labelWithString: flat ? (appNames[win.owner.pid] ?? "") + " · " + caption : caption)
+        let title = NSTextField(labelWithString: SnapGroupController.shared.badge(win.id) +
+            (flat ? (appNames[win.owner.pid] ?? "") + " · " + caption : caption))
         title.font = .systemFont(ofSize: 10, weight: .medium)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail

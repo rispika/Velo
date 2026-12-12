@@ -75,6 +75,12 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(submenuItem(L10n.text("menu.smartTile"), menu: tileMenu))
 
+        let workspaces = NSMenu()
+        for workspace in WorkspaceController.shared.profiles {
+            add(to: workspaces, workspace.name) { WorkspaceController.shared.activate(workspace.name) }
+        }
+        menu.addItem(submenuItem(L10n.text("workspace.title"), menu: workspaces))
+
         let profiles = NSMenu()
         add(to: profiles, L10n.text("power.save")) { Task { await PowerController.shared.save(name: "") } }
         for profile in PowerController.shared.profiles where profile.signature == DisplayCache.shared.snapshot.signature {

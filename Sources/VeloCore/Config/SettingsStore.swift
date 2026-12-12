@@ -4,6 +4,7 @@ import Foundation
 /// Action bound to a global keyboard shortcut (covers all layouts + quick actions + auto-tile).
 public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifiable {
     case left70, right30, left30, right70
+    case nextWorkspace
     case stashLeft, stashRight, stashBottom, peek
     case tileWide, tileLeft70, tileRight70
     // Core layouts
@@ -195,6 +196,11 @@ public enum ExclusionScope: String, CaseIterable, Sendable {
 
 /// Codable snapshot of all Velo preferences (supports 1-click JSON export/import).
 public struct PowerOptions: Codable, Equatable, Sendable {
+    public var ringKey: RingKey?
+    public var ring: RingKey {
+        get { ringKey ?? .off }
+        set { ringKey = newValue }
+    }
     public var dragEnabled = false
     public var background = true
     public var move = DragChord.controlOption

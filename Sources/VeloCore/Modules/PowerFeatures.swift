@@ -85,6 +85,7 @@ public enum StashEdge: String, Codable, Sendable, CaseIterable {
 }
 
 public enum VeloRoute: Equatable, Sendable {
+    case workspace(String)
     case layout(LayoutID), tile(AutoTilePreset), stash(StashEdge), peek, save, restore
 
     public init?(_ url: URL) {
@@ -94,6 +95,9 @@ public enum VeloRoute: Equatable, Sendable {
               parts.percentEncodedPath.hasPrefix("/") else { return nil }
         let value = String(parts.percentEncodedPath.dropFirst())
         switch parts.host {
+        case "workspace":
+            guard let name = value.removingPercentEncoding, WorkspaceProfile.valid(name) else { return nil }
+            self = .workspace(name)
         case "layout":
             guard let id = LayoutID(rawValue: value) else { return nil }
             self = .layout(id)

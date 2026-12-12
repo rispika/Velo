@@ -22,7 +22,11 @@ public final class ThumbnailCache {
         let image: NSImage
         let bytes: Int
         let capturedAt: TimeInterval
+        var predicted: Bool
     }
+
+    public private(set) var prewarmHits = 0
+    public private(set) var prewarmCaptures = 0
 
     private let maxCacheBytes: Int = 8 * 1024 * 1024 // 8 MiB decoded budget
     private let maxInFlight: Int = 2
@@ -66,9 +70,13 @@ public final class ThumbnailCache {
     }
 
     /// Synchronous warm lookup for instant preview rendering. Returns `(image, isFresh)`.
-    public func cachedThumbnail(for cgWindowID: CGWindowID, targetSize: CGSize) -> NSImage? {
+    public func cachedThumbnail(for cgWindowID: CGWindowID, targetSize: CGSize, dock: Bool = false) -> NSImage? {
         let key = bucketKey(cgWindowID: cgWindowID, size: targetSize)
         guard let entry = entries[key] else { return nil }
+        if dock && entry.predicted && isWarmEntryFresh(for: cgWindowID, targetSize: targetSize) {
+            entries[key]?.predicted = false
+            prewarmHits += 1
+        }
         touchLRU(key)
         Telemetry.shared.recordThumbnailHit()
         return entry.image
@@ -85,7 +93,8 @@ public final class ThumbnailCache {
         for descriptor: WindowDescriptor,
         targetSize: CGSize = CGSize(width: 240, height: 150),
         scale: CGFloat = 2.0,
-        fallbackIcon: NSImage? = nil
+        fallbackIcon: NSImage? = nil,
+        prewarm: Bool = false
     ) async -> NSImage {
         let fallbackIcon = fallbackIcon ?? appIcon(for: descriptor.owner.pid)
         guard let cgID = descriptor.cgID, cgID != 0 else { return fallbackIcon }
@@ -109,13 +118,13 @@ public final class ThumbnailCache {
         if cachedShareableWindows[cgID] == nil {
             await refreshShareableContent(force: true)
         }
-        guard purgeGeneration == startPurgeGen,
+        guard !Task.isCancelled, purgeGeneration == startPurgeGen,
               let scWindow = cachedShareableWindows[cgID] else {
             return entries[key]?.image ?? fallbackIcon
         }
 
         // Strict concurrency admission check AFTER all awaits so we never exceed maxInFlight!
-        guard inFlightCount < maxInFlight else {
+        guard inFlightCount < (prewarm ? 1 : maxInFlight) else {
             return entries[key]?.image ?? fallbackIcon
         }
         inFlightCount += 1
@@ -130,8 +139,9 @@ public final class ThumbnailCache {
             let bytes = cgImage.bytesPerRow * cgImage.height
             let nsImage = NSImage(cgImage: cgImage, size: targetSize)
             // Discard late completion if a memory-pressure purge occurred while capturing.
-            if purgeGeneration == startPurgeGen {
-                store(image: nsImage, bytes: bytes, for: key, now: ProcessInfo.processInfo.systemUptime)
+            if !Task.isCancelled && purgeGeneration == startPurgeGen {
+                if prewarm { prewarmCaptures += 1 }
+                store(predicted: prewarm, image: nsImage, bytes: bytes, for: key, now: ProcessInfo.processInfo.systemUptime)
             }
             return nsImage
         } catch {
@@ -214,11 +224,11 @@ public final class ThumbnailCache {
         return CacheKey(cgWindowID: cgWindowID, widthBucket: wb, heightBucket: hb)
     }
 
-    private func store(image: NSImage, bytes: Int, for key: CacheKey, now: TimeInterval) {
+    private func store(predicted: Bool, image: NSImage, bytes: Int, for key: CacheKey, now: TimeInterval) {
         if let old = entries[key] {
             totalBytes -= old.bytes
         }
-        entries[key] = Entry(image: image, bytes: bytes, capturedAt: now)
+        entries[key] = Entry(image: image, bytes: bytes, capturedAt: now, predicted: predicted)
         totalBytes += bytes
         touchLRU(key)
 

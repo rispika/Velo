@@ -353,7 +353,7 @@ private struct ShortcutsSettingsView: View {
     ] + ShortcutActionID.extendedGroups + [
         ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad, .autoTileMaster, .tileWide, .tileLeft70, .tileRight70]),
         ("power.stash", [.stashLeft, .stashRight, .stashBottom, .peek]),
-        ("shortcuts.quickActions", [.hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
+        ("shortcuts.quickActions", [.nextWorkspace, .hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
     ]
 
     var body: some View {
@@ -457,6 +457,15 @@ private struct SnappingSettingsView: View {
                 }
                 boolToggle(L10n.text("power.stash"), \.power.stash, hint: L10n.text("power.peek"))
             }
+            Section(L10n.text("ring.title")) {
+                Picker(L10n.text("ring.key"), selection: storeBinding(\.power.ring)) {
+                    ForEach(RingKey.allCases, id: \.self) { key in
+                        Text(key == .off ? L10n.text("ring.off") : String(describing: key).uppercased()).tag(key)
+                    }
+                }
+                Text(L10n.text("ring.hint")).font(.caption).foregroundStyle(.secondary)
+            }
+            WorkspaceSection()
             Section(L10n.text("power.profiles")) {
                 boolToggle(L10n.text("power.auto"), \.power.autoRestore)
                 HStack {
@@ -479,6 +488,70 @@ private struct SnappingSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct WorkspaceSection: View {
+    @ObservedObject private var controller = WorkspaceController.shared
+    @ObservedObject private var power = PowerController.shared
+    @State private var name = ""
+    @State private var focus = ""
+    @State private var hidden = ""
+    @State private var mode = ""
+    @State private var island = IslandPreset.standard
+    @State private var layouts: [DisplayProfile] = []
+
+    var body: some View {
+        Section(L10n.text("workspace.title")) {
+            ForEach(controller.profiles) { profile in
+                HStack {
+                    Button(profile.name) { controller.activate(profile.name) }
+                    if controller.active == profile.name { Image(systemName: "checkmark") }
+                    Spacer()
+                    Button(L10n.text("workspace.edit")) {
+                        name = profile.name
+                        focus = profile.focusApp
+                        hidden = profile.hideApps.joined(separator: ", ")
+                        mode = profile.mode
+                        island = profile.island
+                        layouts = profile.layouts
+                    }
+                    Button(L10n.text("power.delete"), role: .destructive) { controller.set(profile, remove: true) }
+                }
+            }
+            TextField(L10n.text("workspace.name"), text: $name)
+            Picker(L10n.text("power.island"), selection: $island) {
+                ForEach(IslandPreset.allCases, id: \.self) { Text(L10n.text("island." + $0.rawValue)).tag($0) }
+            }
+            Menu(L10n.text("power.profiles")) {
+                ForEach(power.profiles) { profile in
+                    Button(profile.name) {
+                        layouts.removeAll { $0.signature == profile.signature }
+                        layouts.append(profile)
+                    }
+                }
+            }.disabled(power.profiles.isEmpty)
+            ForEach(layouts) { profile in
+                HStack {
+                    Text(profile.name)
+                    Spacer()
+                    Button(L10n.text("workspace.remove")) { layouts.removeAll { $0.id == profile.id } }
+                }
+            }
+            TextField(L10n.text("workspace.focus"), text: $focus)
+            TextField(L10n.text("workspace.hide"), text: $hidden)
+            TextField(L10n.text("workspace.mode"), text: $mode)
+            Text(L10n.text("workspace.hint")).font(.caption).foregroundStyle(.secondary)
+            Button(L10n.text("workspace.save")) {
+                controller.set(WorkspaceProfile(name: name, layouts: layouts, island: island,
+                                                focusApp: focus, hideApps: hidden, mode: mode))
+                name = ""
+                focus = ""
+                hidden = ""
+                mode = ""
+                layouts = []
+            }.disabled(!WorkspaceProfile.valid(name))
+        }
     }
 }
 
@@ -789,6 +862,8 @@ private struct DiagnosticsSettingsView: View {
             }
 
             Section(L10n.text("diagnostics.thumbnailCache")) {
+                metricRow(L10n.text("diagnostics.prewarm"), value:
+                    "\(ThumbnailCache.shared.prewarmHits) / \(ThumbnailCache.shared.prewarmCaptures)")
                 metricRow(L10n.text("diagnostics.hitRate"), value: String(format: "%.0f%%", telemetry.thumbnailHitRate * 100))
                 metricRow(L10n.text("diagnostics.cacheSize"), value: String(format: "%.1f MB",
                                                      Double(telemetry.thumbnailBytesInCache) / 1_048_576))

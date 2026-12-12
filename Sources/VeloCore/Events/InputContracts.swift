@@ -89,6 +89,7 @@ public struct TapPolicy: Sendable, Equatable {
     public var dockPreviewEnabled: Bool
     public var flickDockEnabled: Bool
     public var dockLockEnabled: Bool
+    public var ringKey = RingKey.off
     public var moveChord: InputModifiers = []
     public var resizeChord: InputModifiers = []
     public var switcherTrigger: InputModifiers = .command
@@ -176,6 +177,8 @@ public struct TapPolicy: Sendable, Equatable {
 
 /// Ordered value intents pushed from the tap thread to MainActor via lock-free SPSC ring.
 public enum TapIntent: Sendable, Equatable {
+    case ringBegin(CGPoint, UInt64)
+    case ringEnd(CGPoint?, UInt64)
     case modifierBegin(ModifierDrag, TimeInterval, UInt64)
     case modifierEnd(CGPoint, UInt64)
     case cmdTabSearch(UInt16, UInt64)
@@ -256,6 +259,8 @@ public enum TapDisposition: Sendable, Equatable {
 public struct TapState: Sendable {
     public var sessionGeneration: UInt64 = 0
     public var lastLocation: CGPoint?
+    public var heldRing = RingKey.off
+    public var ringCancelled = false
     public var modifierStart: TimeInterval?
     public var isLeftButtonDown: Bool = false
     public var ownsMissionControlClick: Bool = false
@@ -282,6 +287,8 @@ public struct TapState: Sendable {
     public init() {}
 
     public mutating func resetActiveSessions() {
+        heldRing = .off
+        ringCancelled = false
         isCmdTabActive = false
         ownedKeyDownCodes = 0
         isTrackFlowActive = false
@@ -377,6 +384,21 @@ public enum EventRouter {
         state: inout TapState,
         output: inout TapOutput
     ) -> TapDisposition {
+        if state.heldRing != .off {
+            let owned = sample.keyCode == state.heldRing.rawValue
+            if owned && sample.kind == .keyUp {
+                let commit = !state.ringCancelled && policy.isReady && !policy.isRecordingShortcut && policy.ringKey == state.heldRing
+                state.heldRing = .off
+                output.emit(.ringEnd(commit ? sample.location : nil, state.sessionGeneration), terminal: true)
+                return .consume
+            }
+            if owned && sample.kind == .keyDown && sample.isAutoRepeat { return .consume }
+            if sample.kind == .leftMouseDown || sample.kind == .otherMouseDown || sample.kind == .keyDown ||
+                sample.kind == .scrollWheel || !policy.isReady || policy.isRecordingShortcut {
+                if !state.ringCancelled { output.emit(.ringEnd(nil, state.sessionGeneration), terminal: true) }
+                state.ringCancelled = true
+            }
+        }
         if let start = state.modifierStart {
             if sample.kind == .leftMouseDragged {
                 var motion = CoalescedMotion(generation: policy.generation, location: sample.location,
@@ -441,6 +463,14 @@ public enum EventRouter {
 
         switch sample.kind {
         case .keyDown:
+            if policy.ringKey != .off, sample.keyCode == policy.ringKey.rawValue, sample.modifiers.isEmpty,
+               !sample.isAutoRepeat, !policy.isRecordingShortcut, !policy.missionControlActive,
+               !state.isLeftButtonDown, !state.isTrackFlowActive, !state.isCmdTabActive,
+               output.emit(.ringBegin(sample.location, state.sessionGeneration)) {
+                state.ringCancelled = false
+                state.heldRing = policy.ringKey
+                return .consume
+            }
             return handleKeyDown(sample: sample, policy: policy, state: &state, output: &output)
 
         case .keyUp:

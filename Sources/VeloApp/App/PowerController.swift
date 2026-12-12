@@ -30,6 +30,7 @@ final class PowerController: ObservableObject {
 
     func run(_ route: VeloRoute) async {
         switch route {
+        case .workspace(let name): WorkspaceController.shared.activate(name)
         case .layout(let layout): await WindowEngine.shared.execute(action: .layout(layout, allowCycle: false))
         case .tile(let preset): await WindowEngine.shared.autoTile(preset)
         case .save: await save(name: "")

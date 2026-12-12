@@ -60,6 +60,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
 
         // 4. Start self-registering & lifecycle modules
+        _ = WorkspaceController.shared
         DragSnapCoordinator.shared.start()
         TrackFlowCoordinator.shared.start()
         CommandTabPlusController.shared.start()
@@ -68,6 +69,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
         // 5. Route shared EventHub intents & coalesced motion to remaining modules
         intentHandlerID = EventHub.shared.addIntentHandler { intent in
+            QuickRing.shared.handle(intent)
             PowerController.shared.handle(intent)
             CommandTabPlusController.shared.handleIntent(intent)
             MissionControlProController.shared.handleIntent(intent)
@@ -80,6 +82,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
                 PowerController.shared.drag(to: motion.location, start: start)
                 return
             }
+            QuickRing.shared.move(motion.location)
             MissionControlProController.shared.handleMotion(motion)
             DockPreviewController.shared.handleMotion(motion)
             SplitDividerController.shared.handleMotion(motion)
@@ -249,6 +252,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             dockRevealGuards: guards,
             dockHoverBounds: DisplayCache.shared.dockHoverZones()
         )
+        if !cfg.shortcuts.values.contains(where: { $0.keyCode == cfg.power.ring.rawValue && $0.modifiers.isEmpty }) {
+            policy.ringKey = cfg.power.ring
+        }
         policy.switcherTrigger = cfg.power.optionTab ? .option : .command
         if cfg.power.dragEnabled && cfg.power.move != cfg.power.resize {
             policy.moveChord = cfg.power.move.modifiers

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-13
+
+### Fixed
+
+- Quick Ring stays inside the work area, checks the target before opening, labels the selection and consumes Escape.
+- Cmd-Tab shows search text and empty results, accepts digits during search and returns to app view when a temporary search clears.
+- Edge Stash skips stale windows, raises individual restores and recovers parked windows after an unexpected exit.
+- Modifier-drag respects foreground exclusions and full screen, supports Escape and keeps manual moves out of snap history.
+- Workspaces show the active selection, support app pickers and clean renames, and explain Focus access.
+- Settings show the version, separate workspaces and snapshots, and expose Snap Groups. Workspace links can be copied and failed routes give feedback.
+
 ## [1.2.0] - 2026-12-13
 
 ### Wave 1 — Snapping and everyday controls

@@ -37,6 +37,14 @@ public struct ModifierDrag: Sendable, Equatable {
 }
 
 public enum Switcher {
+    public static func editedLength(_ count: Int, key: UInt16) -> Int? {
+        if key == 0x33 { return count > 0 ? count - 1 : nil }
+        // ANSI printable keys only. Avoid labels, localization and allocation on the tap.
+        guard key <= 0x32, key != 0x0A, key != 0x24, key != 0x30, key != 0x32,
+              count < 80 else { return nil }
+        return count + 1
+    }
+
     public static func passthrough(_ bundle: String?) -> Bool {
         guard let id = bundle?.lowercased() else { return false }
         return ["com.parallels.", "com.vmware.", "com.microsoft.rdc", "com.microsoft.windowsapp",
@@ -68,6 +76,15 @@ public enum StashEdge: String, Codable, Sendable, CaseIterable {
         case .bottom: result.origin.y = area.maxY - 24
         }
         return result
+    }
+
+    public func matches(_ frame: CGRect, strip: CGRect, tolerance: CGFloat = 6) -> Bool {
+        guard frame.intersects(strip.insetBy(dx: -tolerance, dy: -tolerance)) else { return false }
+        switch self {
+        case .left: return abs(frame.maxX - strip.maxX) <= tolerance
+        case .right: return abs(frame.minX - strip.minX) <= tolerance
+        case .bottom: return abs(frame.minY - strip.minY) <= tolerance
+        }
     }
 
     public static func recovery(original: CGRect, screen: String, displays: DisplaySnapshot) -> CGRect? {

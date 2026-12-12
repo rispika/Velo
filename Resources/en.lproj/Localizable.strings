@@ -348,3 +348,18 @@
 "workspace.remove" = "Detach";
 "shortcut.nextWorkspace" = "Next workspace";
 "diagnostics.prewarm" = "Dock prewarm hits / captures";
+
+"ring.cancel" = "Cancel";
+"switcher.noMatches" = "No matching windows";
+"switcher.search" = "Search apps and windows";
+"settings.workspaces" = "Workspaces & Snapshots";
+"workspace.manage" = "Manage Workspaces…";
+"workspace.copy" = "Copy velo:// link";
+"workspace.invalid" = "Remove slashes (/) and control characters from the name.";
+"workspace.readable" = "Velo can read the current Focus.";
+"workspace.unreadable" = "Velo can’t read Focus changes. Check Full Disk Access. You can still switch manually.";
+"workspace.access" = "Open Full Disk Access";
+"group.enabled" = "Snap Groups";
+"group.enabled.hint" = "Bring tiled windows forward together. Right-click a preview to minimize or ungroup them.";
+"workspace.conflict" = "Another workspace already uses this name.";
+"workspace.cancel" = "Cancel editing";

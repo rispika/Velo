@@ -8,6 +8,12 @@ public enum RingKey: UInt16, CaseIterable, Codable, Sendable {
 public enum RingSector: Int, CaseIterable, Sendable {
     case right, lastThird, bottom, firstThird, left, maximize, top, nextDisplay
 
+    public static func center(at point: CGPoint, in workArea: CGRect) -> CGPoint {
+        let safe = workArea.insetBy(dx: 112, dy: 112)
+        return CGPoint(x: workArea.width <= 224 ? workArea.midX : min(max(point.x, safe.minX), safe.maxX),
+                       y: workArea.height <= 224 ? workArea.midY : min(max(point.y, safe.minY), safe.maxY))
+    }
+
     public static func select(from center: CGPoint, to point: CGPoint) -> Self? {
         let x = point.x - center.x, y = point.y - center.y
         guard hypot(x, y) >= 22 else { return nil }
@@ -20,9 +26,10 @@ public enum RingSector: Int, CaseIterable, Sendable {
         return self == .nextDisplay ? .moveDisplayOffset(1) : .layout(layouts[rawValue], allowCycle: false)
     }
 
-    public static func target(at point: CGPoint, windows: [WindowDescriptor]) -> WindowDescriptor? {
+    public static func target(at point: CGPoint, windows: [WindowDescriptor], excluded: Set<String> = []) -> WindowDescriptor? {
         guard let first = windows.first(where: { $0.state.isVisible && !$0.state.isMinimized &&
-            $0.frame?.contains(point) == true }), !first.state.isFullscreen else { return nil }
+            $0.frame?.contains(point) == true }), !first.state.isFullscreen,
+              !excluded.contains(first.owner.bundleID) else { return nil }
         return first
     }
 }

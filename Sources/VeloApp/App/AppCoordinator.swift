@@ -98,7 +98,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         let wnc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: SettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                if !SettingsStore.shared.config.power.stash { PowerController.shared.restoreAll() }
+                if !SettingsStore.shared.config.power.stash { PowerController.shared.recoverStashes() }
+                if !SettingsStore.shared.config.power.snapGroups { SnapGroupController.shared.disable() }
                 _ = HotKeyCenter.shared.reload()
                 MenuBarController.shared.setVisible(SettingsStore.shared.config.showMenuBarIcon)
                 TrackFlowCoordinator.shared.invalidateExcludedTarget()
@@ -137,8 +138,17 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     public func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            guard let route = VeloRoute(url) else { continue }
-            Task { @MainActor in await PowerController.shared.run(route) }
+            Task { @MainActor in
+                guard let route = VeloRoute(url) else {
+                    NSLog("Velo: invalid URL route")
+                    NSSound.beep()
+                    return
+                }
+                if !(await PowerController.shared.run(route)) {
+                    NSLog("Velo: disabled route or no matching target (%@)", url.host ?? "unknown")
+                    NSSound.beep()
+                }
+            }
         }
     }
 
@@ -256,7 +266,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             policy.ringKey = cfg.power.ring
         }
         policy.switcherTrigger = cfg.power.optionTab ? .option : .command
-        if cfg.power.dragEnabled && cfg.power.move != cfg.power.resize {
+        if cfg.power.dragEnabled && cfg.power.move != cfg.power.resize,
+           cfg.power.background || (!isFullscreenActive &&
+            !SettingsStore.shared.isExcluded(bundleID: frontBundleID, in: .snapping)) {
             policy.moveChord = cfg.power.move.modifiers
             policy.resizeChord = cfg.power.resize.modifiers
         }
@@ -265,6 +277,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     public func startEventHubOrWatchPermission() {
         if AXIsProcessTrusted() {
+            PowerController.shared.recoverStashes()
             EventHub.shared.start()
             publishTapPolicy()
             permissionTimer?.invalidate()

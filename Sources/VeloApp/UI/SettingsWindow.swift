@@ -13,6 +13,7 @@ import VeloCore
 /// refresh the window immediately with zero stale state.
 @MainActor
 final class SettingsViewModel: ObservableObject {
+    @Published fileprivate var selection: SettingsSection? = .general
     @Published private(set) var config = SettingsStore.shared.config
     @Published private(set) var failedShortcuts: Set<ShortcutActionID> = []
     @Published private(set) var prereqs = DisplayCache.shared.readDockLockPrerequisites()
@@ -78,9 +79,16 @@ public final class SettingsWindowController: NSObject {
 
     private override init() { super.init() }
 
+    private lazy var viewModel = SettingsViewModel()
+
+    func showWorkspaces() {
+        viewModel.selection = .workspaces
+        show()
+    }
+
     public func show() {
         if window == nil {
-            let root = SettingsRootView(onLanguageChange: { [weak self] in
+            let root = SettingsRootView(viewModel: viewModel, onLanguageChange: { [weak self] in
                 self?.window?.title = L10n.text("settings.title")
             })
             let vc = NSHostingController(rootView: root)
@@ -101,7 +109,7 @@ public final class SettingsWindowController: NSObject {
 // MARK: - Root
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, shortcuts, snapping, trackFlow, dock, switcher, exclusions, diagnostics
+    case general, shortcuts, snapping, workspaces, trackFlow, dock, switcher, exclusions, diagnostics
 
     var id: String { rawValue }
 
@@ -110,6 +118,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .general:      return L10n.text("settings.general")
         case .shortcuts:    return L10n.text("settings.shortcuts")
         case .snapping:     return L10n.text("settings.snapping")
+        case .workspaces:   return L10n.text("settings.workspaces")
         case .trackFlow:    return "TrackFlow"
         case .dock:         return L10n.text("dock.title")
         case .switcher:     return L10n.text("settings.switcher")
@@ -123,6 +132,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .general:      return "gearshape"
         case .shortcuts:    return "keyboard"
         case .snapping:     return "rectangle.split.2x1"
+        case .workspaces:   return "rectangle.3.group"
         case .trackFlow:    return "hand.draw"
         case .dock:         return "dock.rectangle"
         case .switcher:     return "square.grid.2x2"
@@ -132,23 +142,32 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
+private var versionLabel: String {
+    let info = Bundle.main.infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String ?? "–"
+    let build = info?["CFBundleVersion"] as? String ?? "–"
+    return "Velo \(version) (\(build))"
+}
+
 private struct SettingsRootView: View {
+    @ObservedObject var viewModel: SettingsViewModel
     let onLanguageChange: () -> Void
 
     @AppStorage(L10n.preferenceKey) private var language = VeloLanguage.system
-    @StateObject private var viewModel = SettingsViewModel()
-    @State private var selection: SettingsSection? = .general
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsSection.allCases, selection: $selection) { section in
+            List(SettingsSection.allCases, selection: $viewModel.selection) { section in
                 Label(section.title, systemImage: section.icon)
                     .tag(section)
             }
             .id(language)
-            .navigationSplitViewColumnWidth(min: 176, ideal: 196)
+            .safeAreaInset(edge: .bottom) {
+                Text(versionLabel).font(.caption).foregroundStyle(.secondary).padding(10)
+            }
+            .navigationSplitViewColumnWidth(min: 176, ideal: 218)
         } detail: {
-            detailView(for: selection ?? .general)
+            detailView(for: viewModel.selection ?? .general)
                 .id(language)
         }
         .onChange(of: language) { _, _ in onLanguageChange() }
@@ -161,6 +180,7 @@ private struct SettingsRootView: View {
         case .general:     GeneralSettingsView(viewModel: viewModel)
         case .shortcuts:   ShortcutsSettingsView(viewModel: viewModel)
         case .snapping:    SnappingSettingsView(viewModel: viewModel)
+        case .workspaces:  WorkspaceSettingsView(viewModel: viewModel)
         case .trackFlow:   TrackFlowSettingsView(viewModel: viewModel)
         case .dock:        DockSettingsView(viewModel: viewModel)
         case .switcher:    SwitcherSettingsView(viewModel: viewModel)
@@ -213,6 +233,7 @@ private struct GeneralSettingsView: View {
             }
 
             Section(L10n.text("settings.startup")) {
+                Text(versionLabel).font(.headline).textSelection(.enabled)
                 boolToggle(L10n.text("settings.launchAtLogin"), \.launchAtLogin)
                 Toggle(L10n.text("settings.showMenuBarIcon"), isOn: Binding(
                     get: { viewModel.config.showMenuBarIcon },
@@ -419,8 +440,6 @@ private struct ShortcutsSettingsView: View {
 // MARK: - 3. Snapping & Island
 
 private struct SnappingSettingsView: View {
-    @ObservedObject private var controller = PowerController.shared
-    @State private var profileName = ""
     @ObservedObject var viewModel: SettingsViewModel
 
     var body: some View {
@@ -438,6 +457,7 @@ private struct SnappingSettingsView: View {
                         Text(L10n.text("island." + preset.rawValue)).tag(preset)
                     }
                 }
+                boolToggle(L10n.text("group.enabled"), \.power.snapGroups, hint: L10n.text("group.enabled.hint"))
                 boolToggle("Aero Shake", \.aeroShakeEnabled,
                            hint: L10n.text("snapping.aeroShake.hint"))
             }
@@ -465,6 +485,18 @@ private struct SnappingSettingsView: View {
                 }
                 Text(L10n.text("ring.hint")).font(.caption).foregroundStyle(.secondary)
             }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct WorkspaceSettingsView: View {
+    @ObservedObject var viewModel: SettingsViewModel
+    @ObservedObject private var controller = PowerController.shared
+    @State private var profileName = ""
+
+    var body: some View {
+        Form {
             WorkspaceSection()
             Section(L10n.text("power.profiles")) {
                 boolToggle(L10n.text("power.auto"), \.power.autoRestore)
@@ -495,6 +527,13 @@ private struct WorkspaceSection: View {
     @ObservedObject private var controller = WorkspaceController.shared
     @ObservedObject private var power = PowerController.shared
     @State private var name = ""
+    @State private var editingOriginalName: String?
+    @State private var readable: Bool?
+    private var nameConflict: Bool {
+        editingOriginalName != nil && editingOriginalName != trimmed &&
+            controller.profiles.contains { $0.name == trimmed }
+    }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var focus = ""
     @State private var hidden = ""
     @State private var mode = ""
@@ -508,7 +547,15 @@ private struct WorkspaceSection: View {
                     Button(profile.name) { controller.activate(profile.name) }
                     if controller.active == profile.name { Image(systemName: "checkmark") }
                     Spacer()
+                    Button {
+                        guard let url = profile.link else { NSSound.beep(); return }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    } label: {
+                        Label(L10n.text("workspace.copy"), systemImage: "link").labelStyle(.iconOnly)
+                    }.help(L10n.text("workspace.copy"))
                     Button(L10n.text("workspace.edit")) {
+                        editingOriginalName = profile.name
                         name = profile.name
                         focus = profile.focusApp
                         hidden = profile.hideApps.joined(separator: ", ")
@@ -516,10 +563,17 @@ private struct WorkspaceSection: View {
                         island = profile.island
                         layouts = profile.layouts
                     }
-                    Button(L10n.text("power.delete"), role: .destructive) { controller.set(profile, remove: true) }
+                    Button(L10n.text("power.delete"), role: .destructive) {
+                        if editingOriginalName == profile.name { resetEditor() }
+                        controller.set(profile, remove: true)
+                    }
                 }
             }
             TextField(L10n.text("workspace.name"), text: $name)
+            if !trimmed.isEmpty && !WorkspaceProfile.valid(trimmed) {
+                Text(L10n.text("workspace.invalid")).foregroundStyle(.red)
+            }
+            if nameConflict { Text(L10n.text("workspace.conflict")).foregroundStyle(.red) }
             Picker(L10n.text("power.island"), selection: $island) {
                 ForEach(IslandPreset.allCases, id: \.self) { Text(L10n.text("island." + $0.rawValue)).tag($0) }
             }
@@ -539,19 +593,56 @@ private struct WorkspaceSection: View {
                 }
             }
             TextField(L10n.text("workspace.focus"), text: $focus)
+            AppChooser { focus = $0 }
             TextField(L10n.text("workspace.hide"), text: $hidden)
+            AppChooser { id in
+                var ids = hidden.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                if !ids.contains(id) { ids.append(id) }
+                hidden = ids.joined(separator: ", ")
+            }
             TextField(L10n.text("workspace.mode"), text: $mode)
+            if !mode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                controller.profiles.contains(where: { !$0.mode.isEmpty }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let readable {
+                        Label(L10n.text(readable ? "workspace.readable" : "workspace.unreadable"),
+                              systemImage: readable ? "checkmark.circle" : "exclamationmark.triangle")
+                        if !readable {
+                            Button(L10n.text("workspace.access")) {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                    }
+                }.task {
+                    let file = WorkspaceController.focusFile
+                    while !Task.isCancelled {
+                        readable = await Task.detached(priority: .utility) { (try? Data(contentsOf: file)) != nil }.value
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    }
+                }
+            }
             Text(L10n.text("workspace.hint")).font(.caption).foregroundStyle(.secondary)
             Button(L10n.text("workspace.save")) {
                 controller.set(WorkspaceProfile(name: name, layouts: layouts, island: island,
-                                                focusApp: focus, hideApps: hidden, mode: mode))
-                name = ""
-                focus = ""
-                hidden = ""
-                mode = ""
-                layouts = []
-            }.disabled(!WorkspaceProfile.valid(name))
+                                                focusApp: focus, hideApps: hidden, mode: mode), replacing: editingOriginalName)
+                resetEditor()
+            }.disabled(!WorkspaceProfile.valid(trimmed) || nameConflict)
+            if editingOriginalName != nil {
+                Button(L10n.text("workspace.cancel")) { resetEditor() }
+            }
         }
+    }
+
+    private func resetEditor() {
+        editingOriginalName = nil
+        island = .standard
+        name = ""
+        focus = ""
+        hidden = ""
+        mode = ""
+        layouts = []
     }
 }
 
@@ -784,20 +875,7 @@ private struct ExclusionsSettingsView: View {
 
             Section {
                 HStack {
-                    Menu(L10n.text("exclusions.addRunning")) {
-                        let apps = WindowIndex.shared.regularRunningApps()
-                        if apps.isEmpty {
-                            Text(L10n.text("exclusions.noRunning")).disabled(true)
-                        }
-                        ForEach(apps, id: \.processIdentifier) { app in
-                            if let bundleID = app.bundleIdentifier {
-                                Button(app.localizedName ?? bundleID) {
-                                    add(bundleID)
-                                }
-                            }
-                        }
-                    }
-                    Button(L10n.text("exclusions.chooseApp")) { chooseApp() }
+                    AppChooser(add: add)
                     Spacer()
                 }
             }
@@ -822,6 +900,29 @@ private struct ExclusionsSettingsView: View {
 
     private func remove(_ bundleID: String) {
         viewModel.update { $0[exclusions: scope].removeAll { $0 == bundleID } }
+    }
+}
+
+private struct AppChooser: View {
+    let add: (String) -> Void
+
+    var body: some View {
+        HStack {
+            Menu(L10n.text("exclusions.addRunning")) {
+                let apps = WindowIndex.shared.regularRunningApps()
+                if apps.isEmpty {
+                    Text(L10n.text("exclusions.noRunning")).disabled(true)
+                }
+                ForEach(apps, id: \.processIdentifier) { app in
+                    if let bundleID = app.bundleIdentifier {
+                        Button(app.localizedName ?? bundleID) {
+                            add(bundleID)
+                        }
+                    }
+                }
+            }
+            Button(L10n.text("exclusions.chooseApp")) { chooseApp() }
+        }
     }
 
     private func chooseApp() {
@@ -849,6 +950,7 @@ private struct DiagnosticsSettingsView: View {
     var body: some View {
         Form {
             Section(L10n.text("diagnostics.eventPipeline")) {
+                Text(versionLabel).font(.headline).textSelection(.enabled)
                 metricRow(L10n.text("diagnostics.hubStatus"), value: hubRunning ? L10n.text("diagnostics.running") : L10n.text("diagnostics.stopped"),
                           tint: hubRunning ? .green : .orange)
                 metricRow(L10n.text("diagnostics.tapEvents"), value: "\(telemetry.totalTapEvents)")

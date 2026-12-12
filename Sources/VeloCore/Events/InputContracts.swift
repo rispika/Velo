@@ -181,6 +181,7 @@ public enum TapIntent: Sendable, Equatable {
     case ringEnd(CGPoint?, UInt64)
     case modifierBegin(ModifierDrag, TimeInterval, UInt64)
     case modifierEnd(CGPoint, UInt64)
+    case modifierCancel(UInt64)
     case cmdTabSearch(UInt16, UInt64)
     case mouseDown(location: CGPoint, modifiers: InputModifiers, timestamp: TimeInterval, generation: UInt64)
     case mouseUp(location: CGPoint, timestamp: TimeInterval, generation: UInt64, dockPress: DockClickToggle.LeftPress? = nil)
@@ -274,6 +275,9 @@ public struct TapState: Sendable {
 
     // Cmd-Tab Plus ownership
     public var isCmdTabActive: Bool = false
+    public var modifierCancelled = false
+    // Keep in sync with accepted search intents even when MainActor is busy.
+    public var cmdTabQueryLength = 0
     public var cmdTabStartedAt: TimeInterval = 0
     public var cmdTabNavEpoch: UInt64 = 0
     public var ownedKeyDownCodes: UInt64 = 0 // bitset for keyCodes 0..63
@@ -397,9 +401,23 @@ public enum EventRouter {
                 sample.kind == .scrollWheel || !policy.isReady || policy.isRecordingShortcut {
                 if !state.ringCancelled { output.emit(.ringEnd(nil, state.sessionGeneration), terminal: true) }
                 state.ringCancelled = true
+                if sample.kind == .keyDown && sample.keyCode == kVK_Escape {
+                    state.markKeyOwned(sample.keyCode)
+                    return .consume
+                }
             }
         }
         if let start = state.modifierStart {
+            if sample.kind == .keyDown && sample.keyCode == kVK_Escape {
+                state.markKeyOwned(sample.keyCode)
+                if !state.modifierCancelled {
+                    output.emit(.modifierCancel(state.sessionGeneration), terminal: true)
+                    state.modifierCancelled = true
+                }
+                return .consume
+            }
+            // Own the rest of the mouse sequence even after cancellation.
+            if state.modifierCancelled && sample.kind == .leftMouseDragged { return .consume }
             if sample.kind == .leftMouseDragged {
                 var motion = CoalescedMotion(generation: policy.generation, location: sample.location,
                                              timestamp: sample.timestamp)
@@ -410,6 +428,7 @@ public enum EventRouter {
             if sample.kind == .leftMouseUp {
                 state.modifierStart = nil
                 state.isLeftButtonDown = false
+                if state.modifierCancelled { return .consume }
                 output.emit(.modifierEnd(sample.location, state.sessionGeneration), terminal: true)
                 return .consume
             }
@@ -539,6 +558,7 @@ public enum EventRouter {
                sample.modifiers == policy.moveChord || sample.modifiers == policy.resizeChord,
                output.emit(.modifierBegin(ModifierDrag(start: sample.location, resize: sample.modifiers == policy.resizeChord),
                                           sample.timestamp, state.sessionGeneration)) {
+                state.modifierCancelled = false
                 state.modifierStart = sample.timestamp
                 state.isLeftButtonDown = true
                 state.dockClickPress = nil
@@ -672,6 +692,7 @@ public enum EventRouter {
                 if cmdOnly && (sample.keyCode == kVK_Tab || sample.keyCode == kVK_Grave) {
                     guard output.hasCapacity(for: 8) else { return .pass }
                     state.sessionGeneration &+= 1
+                    state.cmdTabQueryLength = 0
                     state.isCmdTabActive = true
                     state.cmdTabStartedAt = sample.timestamp
                     state.cmdTabNavEpoch &+= 1
@@ -719,7 +740,7 @@ public enum EventRouter {
                     output.emit(.cmdTabArrow(dir, navEpoch: state.cmdTabNavEpoch, generation: state.sessionGeneration))
                     return .consume
                 }
-                if let num = numberKey(for: sample.keyCode) {
+                if state.cmdTabQueryLength == 0, let num = numberKey(for: sample.keyCode) {
                     state.markKeyOwned(sample.keyCode)
                     // Require EXACT dedicated navigation epoch match (immune to unrelated policy updates!)
                     // AND `num` within the rendered window count.
@@ -732,7 +753,10 @@ public enum EventRouter {
                 // Control reserves W/Q/H for actions. Bare letters always search.
                 if !sample.modifiers.contains(.control), sample.keyCode <= 0x33 {
                     state.markKeyOwned(sample.keyCode)
-                    output.emit(.cmdTabSearch(sample.keyCode, state.sessionGeneration))
+                    if let length = Switcher.editedLength(state.cmdTabQueryLength, key: sample.keyCode),
+                       output.emit(.cmdTabSearch(sample.keyCode, state.sessionGeneration)) {
+                        state.cmdTabQueryLength = length
+                    }
                     return .consume
                 }
                 if !sample.isAutoRepeat {

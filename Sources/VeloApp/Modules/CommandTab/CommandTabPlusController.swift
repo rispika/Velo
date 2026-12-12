@@ -98,10 +98,24 @@ public final class CommandTabPlusController {
         case .cmdTabSearch(let key, let generation):
             guard generation == sessionGeneration else { return }
             if key == 0x33 {
-                if !query.isEmpty { query.removeLast() }
+                guard !query.isEmpty else { return }
+                query.removeLast()
+                if query.isEmpty && !SettingsStore.shared.config.power.flat {
+                    flat = false
+                    loadingFlat = false
+                    allWindows = []
+                    windows = []
+                    windowsPID = 0
+                    windowLoadGen &+= 1
+                    guard !apps().isEmpty else { dismiss(); return }
+                    selectApp(at: min(selectedAppIndex, apps().count - 1), focus: .apps)
+                    rebuildContent()
+                    return
+                }
             } else {
                 let character = key == 0x31 ? " " : ShortcutBinding.keyLabel(for: UInt32(key))
-                if character.count == 1 && query.count < 80 { query += character.lowercased() }
+                guard character.count == 1, query.count < 80 else { return }
+                query += character.lowercased()
             }
             if !flat { loadFlat(seed: 0) }
             else { filterFlat(seed: 0) }
@@ -633,6 +647,22 @@ public final class CommandTabPlusController {
         panel.orderFrontRegardless()
     }
 
+    private func searchPill() -> NSStackView {
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        let text = NSTextField(labelWithString: query.isEmpty ? L10n.text("switcher.search") : query)
+        text.font = .systemFont(ofSize: 14, weight: .medium)
+        text.textColor = query.isEmpty ? .secondaryLabelColor : .labelColor
+        text.lineBreakMode = .byTruncatingHead
+        text.widthAnchor.constraint(lessThanOrEqualToConstant: 320).isActive = true
+        let pill = NSStackView(views: [icon, text])
+        pill.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = 15
+        pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
+        return pill
+    }
+
     private func rebuildContent() {
         guard let panel, let content = panel.contentView else { return }
         content.subviews.forEach { $0.removeFromSuperview() }
@@ -667,12 +697,13 @@ public final class CommandTabPlusController {
         if flat {
             let end = min(pageStart + pageSize, windows.count)
             let range = windows.isEmpty ? "0" : "\(pageStart + 1)–\(end)"
-            hint.stringValue = "  \(query)   \(range) / \(windows.count)   ·   ← →   ↑ ↓   ·   ⏎   Esc"
+            hint.stringValue = "  \(range) / \(windows.count)   ·   ← →   ↑ ↓   ·   ⏎   Esc"
             hint.lineBreakMode = .byTruncatingMiddle
         }
-        let vstack = NSStackView(views: flat ? [winStack, hint] : [appStack, sep, winStack, hint])
+        let vstack = NSStackView(views: flat ? [searchPill(), winStack, hint] : [appStack, sep, winStack, hint])
         vstack.orientation = .vertical
-        vstack.alignment = .leading
+        vstack.alignment = flat ? .centerX : .leading
+        if flat { vstack.edgeInsets.top = 12 }
         vstack.translatesAutoresizingMaskIntoConstraints = false
 
         content.addSubview(vstack)
@@ -710,7 +741,7 @@ public final class CommandTabPlusController {
 
         let list = Array(windows.dropFirst(max(0, pageStart)).prefix(flat ? pageSize : 9))
         if list.isEmpty {
-            let label = NSTextField(labelWithString: (flat ? loadingFlat : windowsPID == 0) ? L10n.text("switcher.loadingWindows") : L10n.text("switcher.noWindows"))
+            let label = NSTextField(labelWithString: (flat ? loadingFlat : windowsPID == 0) ? L10n.text("switcher.loadingWindows") : L10n.text(flat ? "switcher.noMatches" : "switcher.noWindows"))
             label.textColor = .secondaryLabelColor
             label.font = .systemFont(ofSize: 12)
             label.translatesAutoresizingMaskIntoConstraints = false

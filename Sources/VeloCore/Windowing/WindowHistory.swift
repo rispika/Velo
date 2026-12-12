@@ -54,6 +54,13 @@ public struct WindowHistory: Sendable {
         }
     }
 
+    public mutating func recordDrag(windowID: WindowID, previousFrame: CGRect) {
+        preSnap[windowID] = previousFrame
+        lastSnappedFrame.removeValue(forKey: windowID)
+        if maximizeUndo?.windowID == windowID { maximizeUndo = nil }
+        touchLRU(windowID)
+    }
+
     /// Record a window's pre-snap frame ONLY after a verified snap write.
     /// Preserves the original unsnapped frame across consecutive snaps (e.g., Left -> Right -> Maximize).
     public mutating func recordVerifiedSnap(

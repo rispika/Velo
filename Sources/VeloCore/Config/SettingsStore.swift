@@ -9,47 +9,71 @@ public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifia
     case firstThird, centerThird, lastThird, firstTwoThirds, lastTwoThirds
     case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
     case nextDisplay, previousDisplay
+    case firstFourth, secondFourth, thirdFourth, lastFourth, firstThreeFourths, lastThreeFourths
+    case topLeftSixth, topCenterSixth, topRightSixth
+    case bottomLeftSixth, bottomCenterSixth, bottomRightSixth
+    case topLeftTwoSixths, topRightTwoSixths, bottomLeftTwoSixths, bottomRightTwoSixths
+    case topLeftNinth, topCenterNinth, topRightNinth
+    case middleLeftNinth, middleCenterNinth, middleRightNinth
+    case bottomLeftNinth, bottomCenterNinth, bottomRightNinth
+    case moveLeft, moveRight, moveUp, moveDown, widen, narrow, taller, shorter
     // Incremental move / resize
     case makeLarger, makeSmaller
     // Auto-tile (+20%)
-    case autoTileTwo, autoTileThree, autoTileQuad
+    case autoTileTwo, autoTileThree, autoTileQuad, autoTileMaster
     // Quick actions
     case hideAllWindows, hideOtherWindows, closeWindow, quitApp
 
     public var id: String { rawValue }
 
+    public static let extendedGroups: [(titleKey: String, ids: [ShortcutActionID])] = [
+        ("shortcuts.columns", [.firstFourth, .secondFourth, .thirdFourth, .lastFourth, .firstThreeFourths, .lastThreeFourths]),
+        ("shortcuts.sixths", [
+            .topLeftSixth, .topCenterSixth, .topRightSixth, .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth,
+            .topLeftTwoSixths, .topRightTwoSixths, .bottomLeftTwoSixths, .bottomRightTwoSixths,
+        ]),
+        ("shortcuts.ninths", [
+            .topLeftNinth, .topCenterNinth, .topRightNinth,
+            .middleLeftNinth, .middleCenterNinth, .middleRightNinth,
+            .bottomLeftNinth, .bottomCenterNinth, .bottomRightNinth,
+        ]),
+        ("shortcuts.adjust", [.moveLeft, .moveRight, .moveUp, .moveDown, .widen, .narrow, .taller, .shorter]),
+    ]
+
     public var displayName: String {
+        if self != .center, let layout = LayoutID(rawValue: rawValue) { return layout.displayName }
+        return L10n.text("shortcut." + rawValue)
+    }
+
+    public var tilePreset: AutoTilePreset? {
         switch self {
-        case .leftHalf: return L10n.text("layout.leftHalf")
-        case .rightHalf: return L10n.text("layout.rightHalf")
-        case .topHalf: return L10n.text("layout.topHalf")
-        case .bottomHalf: return L10n.text("layout.bottomHalf")
-        case .centerHalf: return L10n.text("layout.centerHalf")
-        case .maximize: return L10n.text("layout.maximize")
-        case .almostMaximize: return L10n.text("layout.almostMaximize")
-        case .maximizeHeight: return L10n.text("layout.maximizeHeight")
-        case .center: return L10n.text("shortcut.center")
-        case .restore: return L10n.text("shortcut.restore")
-        case .firstThird: return L10n.text("layout.firstThird")
-        case .centerThird: return L10n.text("layout.centerThird")
-        case .lastThird: return L10n.text("layout.lastThird")
-        case .firstTwoThirds: return L10n.text("layout.firstTwoThirds")
-        case .lastTwoThirds: return L10n.text("layout.lastTwoThirds")
-        case .topLeftQuarter: return L10n.text("layout.topLeftQuarter")
-        case .topRightQuarter: return L10n.text("layout.topRightQuarter")
-        case .bottomLeftQuarter: return L10n.text("layout.bottomLeftQuarter")
-        case .bottomRightQuarter: return L10n.text("layout.bottomRightQuarter")
-        case .nextDisplay: return L10n.text("shortcut.nextDisplay")
-        case .previousDisplay: return L10n.text("shortcut.previousDisplay")
-        case .makeLarger: return L10n.text("shortcut.makeLarger")
-        case .makeSmaller: return L10n.text("shortcut.makeSmaller")
-        case .autoTileTwo: return L10n.text("shortcut.autoTileTwo")
-        case .autoTileThree: return L10n.text("shortcut.autoTileThree")
-        case .autoTileQuad: return L10n.text("shortcut.autoTileQuad")
-        case .hideAllWindows: return L10n.text("shortcut.hideAllWindows")
-        case .hideOtherWindows: return L10n.text("shortcut.hideOtherWindows")
-        case .closeWindow: return L10n.text("shortcut.closeWindow")
-        case .quitApp: return L10n.text("shortcut.quitApp")
+        case .autoTileTwo: .twoColumns
+        case .autoTileThree: .threeColumns
+        case .autoTileQuad: .quadGrid
+        case .autoTileMaster: .masterAndStack
+        default: nil
+        }
+    }
+
+    public func snapAction(cycle: Bool) -> SnapAction? {
+        if let layout = LayoutID(rawValue: rawValue) {
+            return .layout(layout, allowCycle: cycle && layout.cycleSequence.count > 1)
+        }
+        switch self {
+        case .restore: return .restore
+        case .nextDisplay: return .moveDisplayOffset(1)
+        case .previousDisplay: return .moveDisplayOffset(-1)
+        case .makeLarger: return .scale(delta: 40)
+        case .makeSmaller: return .scale(delta: -40)
+        case .moveLeft: return .moveBy(CGVector(dx: -10, dy: 0))
+        case .moveRight: return .moveBy(CGVector(dx: 10, dy: 0))
+        case .moveUp: return .moveBy(CGVector(dx: 0, dy: -10))
+        case .moveDown: return .moveBy(CGVector(dx: 0, dy: 10))
+        case .widen: return .resizeBy(.right, 10)
+        case .narrow: return .resizeBy(.right, -10)
+        case .taller: return .resizeBy(.bottom, 10)
+        case .shorter: return .resizeBy(.bottom, -10)
+        default: return nil
         }
     }
 }
@@ -83,7 +107,7 @@ public struct ShortcutBinding: Sendable, Codable, Hashable {
         case 0x24: return "↩"
         case 0x33: return "⌫"
         case 0x31: return L10n.text("shortcuts.space")
-        case 0x18: return "+"
+        case 0x18: return "="
         case 0x1B: return "-"
         case 0x00: return "A"; case 0x0B: return "B"; case 0x08: return "C"; case 0x02: return "D"
         case 0x0E: return "E"; case 0x03: return "F"; case 0x05: return "G"; case 0x04: return "H"
@@ -93,9 +117,73 @@ public struct ShortcutBinding: Sendable, Codable, Hashable {
         case 0x20: return "U"; case 0x09: return "V"; case 0x0D: return "W"; case 0x07: return "X"
         case 0x10: return "Y"; case 0x06: return "Z"
         case 0x12: return "1"; case 0x13: return "2"; case 0x14: return "3"; case 0x15: return "4"
+        case 0x16: return "6"
+        case 0x17: return "5"
+        case 0x19: return "9"
+        case 0x1A: return "7"
+        case 0x1C: return "8"
+        case 0x1D: return "0"
+        case 0x1E: return "]"
+        case 0x21: return "["
+        case 0x27: return "'"
+        case 0x29: return ";"
+        case 0x2A: return "\\"
+        case 0x2B: return ","
+        case 0x2C: return "/"
+        case 0x2F: return "."
+        case 0x30: return "⇥"
+        case 0x32: return "`"
+        case 0x35: return "⎋"
+        case 0x40: return "F17"
+        case 0x41: return "."
+        case 0x43: return "×"
+        case 0x45: return "+"
+        case 0x47: return "Clear"
+        case 0x4B: return "÷"
+        case 0x4C: return "⌤"
+        case 0x4E: return "-"
+        case 0x4F: return "F18"
+        case 0x50: return "F19"
+        case 0x51: return "="
+        case 0x52: return "0"
+        case 0x53: return "1"
+        case 0x54: return "2"
+        case 0x55: return "3"
+        case 0x56: return "4"
+        case 0x57: return "5"
+        case 0x58: return "6"
+        case 0x59: return "7"
+        case 0x5A: return "F20"
+        case 0x5B: return "8"
+        case 0x5C: return "9"
+        case 0x60: return "F5"
+        case 0x61: return "F6"
+        case 0x62: return "F7"
+        case 0x63: return "F3"
+        case 0x64: return "F8"
+        case 0x65: return "F9"
+        case 0x67: return "F11"
+        case 0x69: return "F13"
+        case 0x6A: return "F16"
+        case 0x6B: return "F14"
+        case 0x6D: return "F10"
+        case 0x6F: return "F12"
+        case 0x71: return "F15"
+        case 0x73: return "↖"
+        case 0x74: return "⇞"
+        case 0x75: return "⌦"
+        case 0x76: return "F4"
+        case 0x77: return "↘"
+        case 0x78: return "F2"
+        case 0x79: return "⇟"
+        case 0x7A: return "F1"
         default:   return "#\(code)"
         }
     }
+}
+
+public enum ExclusionScope: String, CaseIterable, Sendable {
+    case all, trackFlow, snapping, commandTab, dock
 }
 
 /// Codable snapshot of all Velo preferences (supports 1-click JSON export/import).
@@ -115,6 +203,11 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
     public var respectStageManager: Bool = true
     public var subsequentCycleEnabled: Bool = true
     public var animateSnaps: Bool = true
+
+    public func shouldAnimateSnap(requested: Bool) -> Bool {
+        requested && animateSnaps
+    }
+
     public var excludeFullscreen: Bool = true
     public var launchAtLogin: Bool = false
     public var hapticsEnabled: Bool = true
@@ -125,6 +218,26 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
     public var edgeTriggerThreshold: Double = 20
     public var accentHex: String = "#0A84FF"
     public var excludedBundleIDs: [String] = []
+    // Absent in v1.1 JSON. The original global list remains additive.
+    public var moduleExclusions: [String: [String]]?
+    public var trackFlowRequiresOption: Bool?
+
+    public subscript(exclusions scope: ExclusionScope) -> [String] {
+        get { scope == .all ? excludedBundleIDs : moduleExclusions?[scope.rawValue] ?? [] }
+        set {
+            if scope == .all {
+                excludedBundleIDs = newValue
+            } else {
+                if moduleExclusions == nil { moduleExclusions = [:] }
+                moduleExclusions?[scope.rawValue] = newValue
+            }
+        }
+    }
+
+    public func exclusions(for scope: ExclusionScope) -> Set<String> {
+        Set(excludedBundleIDs).union(self[exclusions: scope])
+    }
+
     public var shortcuts: [String: ShortcutBinding] = VeloConfiguration.defaultShortcuts()
 
     public init() {}
@@ -168,7 +281,7 @@ public final class SettingsStore: @unchecked Sendable {
     private let defaults: UserDefaults
     private let lock = NSLock()
     private var _config: VeloConfiguration
-    private var _exclusionSet: Set<String>
+    private var exclusionSets: [ExclusionScope: Set<String>]
 
     public var config: VeloConfiguration {
         lock.lock()
@@ -176,10 +289,10 @@ public final class SettingsStore: @unchecked Sendable {
         return _config
     }
 
-    public var excludedBundleIDSet: Set<String> {
+    public func excludedBundleIDSet(for scope: ExclusionScope) -> Set<String> {
         lock.lock()
         defer { lock.unlock() }
-        return _exclusionSet
+        return exclusionSets[scope] ?? []
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -192,7 +305,11 @@ public final class SettingsStore: @unchecked Sendable {
             initial = VeloConfiguration()
         }
         self._config = initial
-        self._exclusionSet = Set(initial.excludedBundleIDs)
+        self.exclusionSets = Self.index(initial)
+    }
+
+    private static func index(_ config: VeloConfiguration) -> [ExclusionScope: Set<String>] {
+        Dictionary(uniqueKeysWithValues: ExclusionScope.allCases.map { ($0, config.exclusions(for: $0)) })
     }
 
     public func update(_ mutate: (inout VeloConfiguration) -> Void) {
@@ -202,7 +319,7 @@ public final class SettingsStore: @unchecked Sendable {
         let changed = (next != _config)
         if changed {
             _config = next
-            _exclusionSet = Set(next.excludedBundleIDs)
+            exclusionSets = Self.index(next)
             if let data = try? JSONEncoder().encode(next) {
                 defaults.set(data, forKey: defaultsKey)
             }
@@ -214,11 +331,11 @@ public final class SettingsStore: @unchecked Sendable {
     }
 
     @inline(__always)
-    public func isExcluded(bundleID: String?) -> Bool {
+    public func isExcluded(bundleID: String?, in scope: ExclusionScope = .all) -> Bool {
         guard let bundleID else { return false }
         lock.lock()
         defer { lock.unlock() }
-        return _exclusionSet.contains(bundleID)
+        return exclusionSets[scope]?.contains(bundleID) == true
     }
 
     /// Detect if a proposed shortcut conflicts with an existing binding.
@@ -239,5 +356,12 @@ public final class SettingsStore: @unchecked Sendable {
     public func importJSON(_ data: Data) throws {
         let decoded = try JSONDecoder().decode(VeloConfiguration.self, from: data)
         update { $0 = decoded }
+    }
+}
+
+public enum NativeTiling {
+    // macOS 15+ can leave default-on preferences unwritten until first changed.
+    public static func hasConflict(edge: Bool?, top: Bool?) -> Bool {
+        edge != false || top != false
     }
 }

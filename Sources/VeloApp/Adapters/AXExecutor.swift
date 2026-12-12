@@ -379,7 +379,7 @@ public final class AXExecutor: @unchecked Sendable {
     public func titlebarWindowAt(
         point: CGPoint,
         displays: DisplaySnapshot,
-        excludedBundleIDs: Set<String> = SettingsStore.shared.excludedBundleIDSet,
+        excludedBundleIDs: Set<String> = SettingsStore.shared.excludedBundleIDSet(for: .trackFlow),
         excludeFullscreen: Bool = SettingsStore.shared.config.excludeFullscreen
     ) -> (window: WindowDescriptor, titlebarRect: CGRect)? {
         guard let top = WindowIndex.shared.windowAt(point: point, displays: displays),

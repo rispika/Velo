@@ -106,6 +106,7 @@ public final class FlickDockController {
             }
             guard currentToken.withLock({ $0 == token }),
                   let item, let pid = item.runningPID,
+                  !SettingsStore.shared.isExcluded(bundleID: item.bundleID, in: .dock),
                   pid != ProcessInfo.processInfo.processIdentifier,
                   let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
             return await AXExecutor.shared.runForApp(pid: pid) {

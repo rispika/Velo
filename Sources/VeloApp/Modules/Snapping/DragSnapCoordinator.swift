@@ -125,7 +125,7 @@ public final class DragSnapCoordinator {
             guard let self, seq == self.captureSeq, self.phase == .capturing else { return }
             guard let window,
                   window.frame != nil,
-                  !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID),
+                  !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID, in: .snapping),
                   !(SettingsStore.shared.config.excludeFullscreen && window.state.isFullscreen)
             else {
                 self.phase = .idle
@@ -305,8 +305,14 @@ public final class DragSnapCoordinator {
         if island.activeDisplayID == nil { FootprintOverlay.shared.hide() }
         island.show(on: display)
         guard island.activeDisplayID == display.id else { return nil }
-        island.updatePointer(quartzPoint: point, targetWindow: target)
+        island.updatePointer(quartzPoint: point, targetWindow: target, inTopBand: inTopBand(point, display))
         return island.selectedAction
+    }
+
+    private func inTopBand(_ point: CGPoint, _ display: DisplayInfo) -> Bool {
+        let depth = max(48, CGFloat(SettingsStore.shared.config.edgeTriggerThreshold) * 2)
+        return point.y <= display.bounds.minY + depth
+            && abs(point.x - display.bounds.midX) <= display.bounds.width * 0.225
     }
 
     private func isInIslandInteraction(at point: CGPoint, on display: DisplayInfo) -> Bool {
@@ -314,8 +320,7 @@ public final class DragSnapCoordinator {
         guard config.snapIslandEnabled, display.bounds.contains(point) else { return false }
 
         let bandBottom = display.bounds.minY + max(48, CGFloat(config.edgeTriggerThreshold) * 2)
-        if point.y <= bandBottom,
-           abs(point.x - display.bounds.midX) <= display.bounds.width * 0.225 {
+        if inTopBand(point, display) {
             return true
         }
 
@@ -334,38 +339,10 @@ public final class DragSnapCoordinator {
         on display: DisplayInfo,
         excluding targetID: WindowID
     ) -> SnapAction? {
-        let b = display.bounds
-        let t = CGFloat(SettingsStore.shared.config.edgeTriggerThreshold)
-        let inLeft = point.x - b.minX <= t
-        let inRight = b.maxX - point.x <= t
-        let inTop = point.y - b.minY <= t
-        let inBottom = b.maxY - point.y <= t
-
-        var action: SnapAction?
-        if inTop && inLeft {
-            action = .layout(.topLeftQuarter, allowCycle: false)
-        } else if inTop && inRight {
-            action = .layout(.topRightQuarter, allowCycle: false)
-        } else if inBottom && inLeft {
-            action = .layout(.bottomLeftQuarter, allowCycle: false)
-        } else if inBottom && inRight {
-            action = .layout(.bottomRightQuarter, allowCycle: false)
-        } else if inLeft {
-            action = .layout(.leftHalf, allowCycle: false)
-        } else if inRight {
-            action = .layout(.rightHalf, allowCycle: false)
-        } else if inTop {
-            action = .layout(.maximize, allowCycle: false)
-        } else if inBottom {
-            action = .layout(.bottomHalf, allowCycle: false)
+        let threshold = CGFloat(SettingsStore.shared.config.edgeTriggerThreshold)
+        return SnapIslandModel.edgeAction(at: point, bounds: display.bounds, threshold: threshold) {
+            vacantSlot(near: point, on: display, threshold: threshold, excluding: targetID)
         }
-
-        let nearDisplayEdge = inLeft || inRight || inTop || inBottom
-        if nearDisplayEdge,
-           let slot = vacantSlot(near: point, on: display, threshold: t, excluding: targetID) {
-            action = .fillVacant(slot)
-        }
-        return action
     }
 
     // MARK: - Vacant slots (cached, off-tap fetch)

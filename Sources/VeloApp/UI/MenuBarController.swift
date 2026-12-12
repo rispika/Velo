@@ -55,6 +55,13 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         snapMenu.addItem(.separator())
         add(to: snapMenu, L10n.text("shortcut.nextDisplay"))  { WindowEngine.shared.executeShortcut(.nextDisplay) }
         add(to: snapMenu, L10n.text("shortcut.previousDisplay"))  { WindowEngine.shared.executeShortcut(.previousDisplay) }
+        for group in ShortcutActionID.extendedGroups {
+            let submenu = NSMenu()
+            for action in group.ids {
+                add(to: submenu, action.displayName) { WindowEngine.shared.executeShortcut(action) }
+            }
+            snapMenu.addItem(submenuItem(L10n.text(group.titleKey), menu: submenu))
+        }
         menu.addItem(submenuItem(L10n.text("menu.quickSnap"), menu: snapMenu))
 
         // MARK: Smart Tiling
@@ -62,6 +69,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         add(to: tileMenu, L10n.text("menu.tileTwo"))  { WindowEngine.shared.executeShortcut(.autoTileTwo) }
         add(to: tileMenu, L10n.text("menu.tileThree"))  { WindowEngine.shared.executeShortcut(.autoTileThree) }
         add(to: tileMenu, L10n.text("menu.tileQuad")) { WindowEngine.shared.executeShortcut(.autoTileQuad) }
+        add(to: tileMenu, ShortcutActionID.autoTileMaster.displayName) { WindowEngine.shared.executeShortcut(.autoTileMaster) }
         menu.addItem(submenuItem(L10n.text("menu.smartTile"), menu: tileMenu))
 
         // MARK: Quick Actions

@@ -84,6 +84,7 @@ public struct TapPolicy: Sendable, Equatable {
     public var edgeSnapEnabled: Bool
     public var snapIslandEnabled: Bool
     public var aeroShakeEnabled: Bool
+    public var trackFlowRequiresOption = false
     public var trackFlowEnabled: Bool
     public var dockPreviewEnabled: Bool
     public var flickDockEnabled: Bool
@@ -119,6 +120,7 @@ public struct TapPolicy: Sendable, Equatable {
         snapIslandEnabled: Bool = true,
         aeroShakeEnabled: Bool = true,
         trackFlowEnabled: Bool = true,
+        trackFlowRequiresOption: Bool = false,
         dockPreviewEnabled: Bool = true,
         flickDockEnabled: Bool = true,
         dockLockEnabled: Bool = false,
@@ -146,6 +148,7 @@ public struct TapPolicy: Sendable, Equatable {
         self.snapIslandEnabled = snapIslandEnabled
         self.aeroShakeEnabled = aeroShakeEnabled
         self.trackFlowEnabled = trackFlowEnabled
+        self.trackFlowRequiresOption = trackFlowRequiresOption
         self.dockPreviewEnabled = dockPreviewEnabled
         self.flickDockEnabled = flickDockEnabled
         self.dockLockEnabled = dockLockEnabled
@@ -746,6 +749,7 @@ public enum EventRouter {
         }
 
         if !state.isTrackFlowActive {
+            guard !policy.trackFlowRequiresOption || sample.modifiers.contains(.option) else { return .pass }
             let freshStart = sample.scrollPhase == .began || (sample.scrollPhase == .none && !sample.isContinuousScroll)
             let hitTitlebar = !policy.trackFlowTitlebarRect.isEmpty && policy.trackFlowTitlebarRect.contains(sample.location)
             if freshStart && hitTitlebar && output.hasCapacity(for: 8) {

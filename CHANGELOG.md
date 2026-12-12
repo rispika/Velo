@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Snap Island now includes maximize and thirds. Release at the top center to maximize.
+- Four-column layouts, three-quarter spans, sixths, ninths, master-and-stack tiling and 10-point adjustments in menus and shortcut settings.
+- Module-specific exclusions alongside existing global exclusions, an optional Option gesture gate, and native tiling conflict guidance.
+- SwiftPM core tests, universal DMG packaging, optional Developer ID signing and notarization, and a generated Homebrew Cask.
+
+### Fixed
+
+- Divider drags use a local hit area and save each participating window’s pre-drag frame. Corner snaps take priority over vacant slots.
+- The animation setting controls snap previews. Shortcut labels cover punctuation, digits, navigation keys and function keys.
+- Reopening Velo restores settings access. Onboarding requests Accessibility registration, display choices show real names, and Cmd-Tab Plus uses the target display width.
+- Mission Control reduces idle Accessibility polling and wakes on pointer movement.
+
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- English and Simplified Chinese interfaces, a system-language option and a language picker in onboarding and settings.
+
 ## [1.0.0] - 2026-12-06
 
 Initial public release of Velo, a native macOS window manager built with Swift 6.

@@ -129,6 +129,30 @@ public struct TileSeam: Sendable, Equatable, Identifiable {
     public let id: String
     public let displayID: CGDirectDisplayID
     public let kind: SeamKind
+
+    /// Clip the local grip to the actual gap. Flush windows share a two-point seam.
+    public func handleRect(anchor: CGPoint, windows: [WindowDescriptor]) -> CGRect {
+        let vertical: Bool
+        let length: CGFloat
+        switch kind {
+        case .vertical: vertical = true; length = 84
+        case .horizontal: vertical = false; length = 84
+        case .intersection: vertical = true; length = 34
+        }
+        let axis = vertical ? anchor.x : anchor.y
+        let low = windows.filter { leftOrTopWindows.contains($0.id) }.compactMap {
+            vertical ? $0.frame?.maxX : $0.frame?.maxY
+        }.max() ?? axis
+        let high = windows.filter { rightOrBottomWindows.contains($0.id) }.compactMap {
+            vertical ? $0.frame?.minX : $0.frame?.minY
+        }.min() ?? axis
+        let start = high > low ? max(low, axis - 5) : axis - 1
+        let end = high > low ? min(high, axis + 5) : axis + 1
+        let width = max(0, end - start)
+        return vertical
+            ? CGRect(x: start, y: anchor.y - length / 2, width: width, height: length)
+            : CGRect(x: anchor.x - length / 2, y: start, width: length, height: width)
+    }
     public let leftOrTopWindows: [WindowID]
     public let rightOrBottomWindows: [WindowID]
     /// For 4-window intersection: topLeft, topRight, bottomLeft, bottomRight.
@@ -635,7 +659,7 @@ public enum SnapPlanner {
                 let rightEdge = (newX - halfGap).rounded()
                 let newW = max(minPaneSize, rightEdge - f.minX)
                 f.size.width = newW
-                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id))
             }
             for id in seam.rightOrBottomWindows {
                 guard var f = byID[id]?.frame else { continue }
@@ -643,7 +667,7 @@ public enum SnapPlanner {
                 let newW = max(minPaneSize, f.maxX - leftEdge)
                 f.origin.x = leftEdge
                 f.size.width = newW
-                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id))
             }
 
         case .horizontal(let seamY, _):
@@ -652,7 +676,7 @@ public enum SnapPlanner {
                 guard var f = byID[id]?.frame else { continue }
                 let bottomEdge = (newY - halfGap).rounded()
                 f.size.height = max(minPaneSize, bottomEdge - f.minY)
-                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id))
             }
             for id in seam.rightOrBottomWindows {
                 guard var f = byID[id]?.frame else { continue }
@@ -660,7 +684,7 @@ public enum SnapPlanner {
                 let newH = max(minPaneSize, f.maxY - topEdge)
                 f.origin.y = topEdge
                 f.size.height = newH
-                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id))
             }
 
         case .intersection(let center):
@@ -676,21 +700,21 @@ public enum SnapPlanner {
             if var f = byID[ids[0]]?.frame {
                 f.size.width = max(minPaneSize, leftR - f.minX)
                 f.size.height = max(minPaneSize, topB - f.minY)
-                placements.append(WindowPlacement(windowID: ids[0], targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: ids[0], targetFrame: f, targetDisplayID: display.id))
             }
             if var f = byID[ids[1]]?.frame {
                 let r = f.maxX
                 f.origin.x = rightL
                 f.size.width = max(minPaneSize, r - rightL)
                 f.size.height = max(minPaneSize, topB - f.minY)
-                placements.append(WindowPlacement(windowID: ids[1], targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: ids[1], targetFrame: f, targetDisplayID: display.id))
             }
             if var f = byID[ids[2]]?.frame {
                 let b = f.maxY
                 f.size.width = max(minPaneSize, leftR - f.minX)
                 f.origin.y = botT
                 f.size.height = max(minPaneSize, b - botT)
-                placements.append(WindowPlacement(windowID: ids[2], targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: ids[2], targetFrame: f, targetDisplayID: display.id))
             }
             if var f = byID[ids[3]]?.frame {
                 let r = f.maxX; let b = f.maxY
@@ -698,7 +722,7 @@ public enum SnapPlanner {
                 f.origin.y = botT
                 f.size.width = max(minPaneSize, r - rightL)
                 f.size.height = max(minPaneSize, b - botT)
-                placements.append(WindowPlacement(windowID: ids[3], targetFrame: f, targetDisplayID: display.id, recordHistory: false))
+                placements.append(WindowPlacement(windowID: ids[3], targetFrame: f, targetDisplayID: display.id))
             }
         }
 

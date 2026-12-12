@@ -20,3 +20,7 @@ jobs:
         run: make generate build CODE_SIGNING_ALLOWED=NO
       - name: Run core tests
         run: make test
+      - name: Verify SwiftPM test entry point
+        run: swift test -c release
+      - name: Smoke-test ad-hoc universal packaging
+        run: Packaging/package.sh

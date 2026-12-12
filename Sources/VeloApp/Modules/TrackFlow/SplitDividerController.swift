@@ -15,8 +15,8 @@ enum SplitHandleKind {
 public final class SplitDividerController {
     public static let shared = SplitDividerController()
 
-    private static let hoverTolerance: CGFloat = 12
-    private static let intersectionTolerance: CGFloat = 14
+    private static let hoverTolerance: CGFloat = 5
+    private static let intersectionTolerance: CGFloat = 5
     private static let refreshInterval: TimeInterval = 0.1   // ~10Hz seam refresh
     private static let dragApplyInterval: TimeInterval = 1.0 / 30.0
     private static let doubleClickInterval: TimeInterval = 0.4
@@ -32,6 +32,7 @@ public final class SplitDividerController {
     private var refreshInFlight = false
 
     // Live drag state.
+    private var capturedHistory = false
     private var dragSeam: TileSeam?
     private var dragWindows: [WindowDescriptor] = []
     private var dragStart: CGPoint = .zero
@@ -39,6 +40,7 @@ public final class SplitDividerController {
     private var didDragMove = false
     private var lastDragApply: TimeInterval = 0
     private var handleSeam: TileSeam?
+    private var gripRect = CGRect.zero
 
     // Live AX writes are single-flight; only the newest plan stays pending.
     private var liveResizeInFlight = false
@@ -118,6 +120,7 @@ public final class SplitDividerController {
         seamWindows = []
         hoveredSeamID = nil
         handleSeam = nil
+        gripRect = .zero
         pendingLivePlan = nil
         panel.orderOut(nil)
         AppCoordinator.shared.setSplitDividerHotRect(.zero)
@@ -129,6 +132,7 @@ public final class SplitDividerController {
     private func handleMouseDown(at point: CGPoint) {
         guard SettingsStore.shared.config.splitDividerEnabled,
               let seam = seamForVisibleHandle(at: point) else { return }
+        capturedHistory = false
         dragSeam = seam
         dragWindows = seamWindows
         dragStart = point
@@ -162,6 +166,7 @@ public final class SplitDividerController {
 
         if wasDragging {
             commitDrag(seam: seam, windows: windows, start: start, to: point)
+            hide()
         } else {
             handleDividerClick(seam: seam)
         }
@@ -209,7 +214,9 @@ public final class SplitDividerController {
             }
             guard !Task.isCancelled, self.dragSeam == nil else { return }
             let onDisplay = windows.filter { $0.displayID == display.id }
-            self.seams = SnapPlanner.detectSeams(on: display, windows: onDisplay, gap: gap)
+            let excluded = SettingsStore.shared.excludedBundleIDSet(for: .snapping)
+            let eligible = onDisplay.filter { !excluded.contains($0.owner.bundleID) }
+            self.seams = SnapPlanner.detectSeams(on: display, windows: eligible, gap: gap)
             self.seamWindows = onDisplay
         }
     }
@@ -277,42 +284,18 @@ public final class SplitDividerController {
             handleView.kind = kind
             resizeHandlePanel(for: kind)
         }
-        placePanel(atQuartz: handleAnchor(for: seam, pointer: point))
+        // Keep the grip stable while the pointer remains over it. Publishing
+        // the same seam on every motion would repeatedly rebuild the tap policy.
+        if dragSeam == nil, handleSeam == seam, gripRect.contains(point) { return }
+        let anchor = handleAnchor(for: seam, pointer: point)
+        placePanel(atQuartz: anchor)
         handleSeam = seam
-        publishHotRect(for: seam)
+        gripRect = seam.handleRect(anchor: anchor, windows: seamWindows)
+        if dragSeam == nil { AppCoordinator.shared.setSplitDividerHotRect(gripRect) }
         if !panel.isVisible {
             panel.orderFrontRegardless()
         }
         updateCursor(for: kind)
-    }
-
-    /// Publish the seam's Quartz hit rect (6pt inflated) for exclusive tap ownership.
-    private func publishHotRect(for seam: TileSeam) {
-        let reach = Self.hoverTolerance + 6
-        let rect: CGRect = switch seam.kind {
-        case .vertical(let x, let yRange):
-            CGRect(
-                x: x - reach,
-                y: yRange.lowerBound - reach,
-                width: reach * 2,
-                height: (yRange.upperBound - yRange.lowerBound) + reach * 2
-            )
-        case .horizontal(let y, let xRange):
-            CGRect(
-                x: xRange.lowerBound - reach,
-                y: y - reach,
-                width: (xRange.upperBound - xRange.lowerBound) + reach * 2,
-                height: reach * 2
-            )
-        case .intersection(let center):
-            CGRect(
-                x: center.x - Self.intersectionTolerance - 6,
-                y: center.y - Self.intersectionTolerance - 6,
-                width: (Self.intersectionTolerance + 6) * 2,
-                height: (Self.intersectionTolerance + 6) * 2
-            )
-        }
-        AppCoordinator.shared.setSplitDividerHotRect(rect)
     }
 
     /// Anchor point on the seam, clamped so the handle stays inside the seam's active range.
@@ -391,7 +374,7 @@ public final class SplitDividerController {
         )
     }
 
-    /// Final commit on mouse-up (records pre-drag history via `WindowEngine.commit`).
+    /// Commit the last position even when motion events were coalesced.
     private func commitDrag(seam: TileSeam, windows: [WindowDescriptor], start: CGPoint, to point: CGPoint) {
         applySeamResize(seam: seam, windows: windows, start: start, pointer: point, recordHistory: true)
     }
@@ -413,6 +396,10 @@ public final class SplitDividerController {
             gap: gap
         ) else { return }
 
+        if !capturedHistory {
+            WindowEngine.shared.beginDividerResize(plan, windows: windows)
+            capturedHistory = true
+        }
         if recordHistory {
             pendingLivePlan = nil
             if liveResizeInFlight {

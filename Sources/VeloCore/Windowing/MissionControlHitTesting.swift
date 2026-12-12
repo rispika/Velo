@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 public enum MissionControlHitTesting {
     public struct Thumbnail: Sendable, Equatable {
@@ -59,5 +60,11 @@ public enum MissionControlHitTesting {
         let dy = point.y - frame.midY
         let radius = frame.width / 2
         return dx * dx + dy * dy <= radius * radius
+    }
+}
+
+extension MissionControlHitTesting {
+    public static func pollInterval(sceneDetected: Bool) -> TimeInterval {
+        sceneDetected ? 0.20 : 2.0
     }
 }

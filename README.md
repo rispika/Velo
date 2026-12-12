@@ -13,7 +13,9 @@ English | [简体中文](README.zh-CN.md)
 
 ## Overview
 
-Velo is a native window manager for macOS that treats input latency and memory footprint as first-class engineering constraints. Window snapping, gestures, and switching features are driven by a dedicated `CGEventTap` running on its own `CFRunLoop`, which hands events to the main actor through a lock-free single-producer/single-consumer ring buffer implemented in C11 atomics (`VeloAtomics`). All geometry uses Quartz Global Coordinates end to end, Accessibility IPC is batched and executed off the tap thread with a 0.15 s messaging timeout and Chromium/Electron acceleration, and GPU window thumbnails are served from a budgeted 8 MiB `ScreenCaptureKit` cache. The result is a window manager that stays responsive under load and idles at effectively zero background cost.
+Velo combines window tiling, TrackFlow gestures, Dock previews, Cmd-Tab Plus and Mission Control tools in **one native macOS process**. They share a window index, one event tap and an 8 MiB thumbnail cache. Accessibility requests run off the tap thread with a 150 ms messaging timeout.
+
+The Release microbenchmark checks a **mean below 5 µs** across 100,000 events. It measures policy reads, routing and telemetry. Accessibility and rendering time are outside this measurement. Run `swift test -c release` to reproduce it. Mission Control checks fall from four per second to one every two seconds while idle and resume sooner on pointer movement.
 
 ## Features
 
@@ -21,15 +23,15 @@ Velo is a native window manager for macOS that treats input latency and memory f
 
 - **54 tiling layouts** — halves, thirds, fourths, sixths, eighths, and a 3×3 ninth grid, all resolved from a single shared seam-width model (`SnapLayout.swift`).
 - **Drag-to-edge/corner snapping** with live overlay previews, plus **vacant-slot smart suggestions** that snap a dragged window into the nearest free tile.
-- **Snap Island** — a sleek text-free icon capsule that appears when dragging to the top edge, offering three groups of miniature screen layouts (8 zones): left/right halves, four quarters, and top/bottom halves.
+- **Snap Island** — drag to the top center and release to maximize, or select one of 12 zones for halves, thirds, quarters or maximize. Corners always beat vacant-slot suggestions.
 - **Aero Shake** — shake a window to hide other applications while keeping the shaken app's windows visible; shake again to restore them.
 - **Undo & Restore** — per-window pre-snap frame history, a Hide-All stacking-order restore stack, and a 1-second Esc undo after maximize.
 - **Subsequent execution** — pressing the same shortcut repeatedly cycles through related layouts (e.g. half → two-thirds → third).
 
 ### TrackFlow & Split Divider
 
-- **TrackFlow** — directional trackpad gestures on a window titlebar switch tiled windows before you lift your fingers; a ~1.5 s dwell confirms a held selection, straight-down minimizes, spreading maximizes, and staged pinch closes then quits the app with spread-to-step-back safety.
-- **Split Divider** — a translucent handle appears on live tiled seams; dragging resizes all adjacent windows in 2-way and 4-way center-divider arrangements, and double-clicking swaps a pair.
+- **TrackFlow** — directional trackpad gestures on a window titlebar switch tiled windows before you lift your fingers; a ~1.5 s dwell confirms a held selection, straight-down minimizes, and spreading toggles native full screen. Pinch to select Close, pinch further for Quit, then lift to confirm. Spread to step back. Enable the Option requirement to protect browser and editor tabs.
+- **Split Divider** — a translucent handle appears on live tiled seams; dragging resizes all adjacent windows in 2-way and 4-way center-divider arrangements, and double-clicking swaps a pair. Restore returns each window to its pre-drag frame.
 
 ### Dock Enhancements
 
@@ -45,8 +47,10 @@ Velo is a native window manager for macOS that treats input latency and memory f
 ### Native Preferences & Live Diagnostics
 
 - Native SwiftUI settings window with eight sections: General, Layouts & Shortcuts, Snapping & Island, TrackFlow, Dock, Cmd-Tab & Mission Control, Excluded Apps, and Performance & Diagnostics.
-- Custom global shortcut recorder with conflict detection, per-app exclusions, and one-click JSON configuration import/export.
+- Custom global shortcut recorder with conflict detection, global or module-specific app exclusions (TrackFlow, Snapping, Cmd-Tab Plus and Dock), and one-click JSON configuration import/export.
 - On-device diagnostics: tap-callback latency histogram, tap-disable counter, thumbnail cache hit/miss rates, and RSS memory sampling.
+
+The Quick Snap menu and shortcut recorder include quarter columns, three-quarter spans, sixths, ninths, and 10-point move and resize actions. Smart Tiling can place a main window next to two stacked windows. New actions start unbound. Reopen Velo.app to reach settings after hiding its menu bar icon.
 
 ## Requirements
 
@@ -60,6 +64,7 @@ Velo is a native window manager for macOS that treats input latency and memory f
 git clone https://github.com/rispika/Velo.git
 cd Velo
 
+swift test      # run hostless core tests without generating the app project
 make generate   # generate .build/Velo.xcodeproj from project.yml
 make test       # run VeloCoreTests (Release, hostless unit tests + micro-benchmark)
 make build      # build Release Velo.app into .build/DerivedData
@@ -68,6 +73,18 @@ make clean      # remove .build/
 ```
 
 To develop in Xcode directly, run `xcodegen generate && open Velo.xcodeproj` (the generated `.xcodeproj` is git-ignored; `project.yml` is the single source of truth).
+
+## Packaging and releases
+
+Run `Packaging/package.sh` on macOS. It builds and verifies both architectures, creates a DMG, and generates `SHA256SUMS`, a Homebrew Cask from `Packaging/velo.rb` and signing notes under `.build/release/<version>/`. The manual Release workflow uploads these artifacts for inspection. Pushing a `vX.Y.Z` tag also publishes them to GitHub Releases with that version.
+
+| GitHub Actions secrets | Result |
+|---|---|
+| None | Ad-hoc signature. Gatekeeper may block this build. |
+| `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD` | Developer ID Application certificate and private key in a password-protected PKCS#12 file, imported into a temporary keychain for signing. |
+| Signing secrets plus `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Submit the signed DMG for notarization using an app-specific password, then staple and validate the ticket. |
+
+The release notes state the actual signing status. To distribute through a Homebrew tap, copy the generated `velo.rb` into the tap’s `Casks/` directory after publishing the matching DMG.
 
 ## Permissions & Privacy
 

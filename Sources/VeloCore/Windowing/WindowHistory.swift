@@ -43,6 +43,17 @@ public struct WindowHistory: Sendable {
         WindowHistorySnapshot(preSnapFrames: preSnap)
     }
 
+    /// A divider drag starts a new restore point, even for previously snapped windows.
+    public mutating func beginDividerResize(_ plan: PlacementPlan, windows: [WindowDescriptor]) {
+        for placement in plan.placements {
+            let id = placement.windowID
+            guard let frame = windows.first(where: { $0.id == id })?.frame else { continue }
+            preSnap[id] = frame
+            touchLRU(id)
+            if maximizeUndo?.windowID == id { maximizeUndo = nil }
+        }
+    }
+
     /// Record a window's pre-snap frame ONLY after a verified snap write.
     /// Preserves the original unsnapped frame across consecutive snaps (e.g., Left -> Right -> Maximize).
     public mutating func recordVerifiedSnap(

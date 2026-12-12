@@ -3,13 +3,15 @@ import CoreGraphics
 /// Geometry and hit-testing in panel-local points, with the origin at the top left.
 public struct SnapIslandModel: Sendable {
     public enum Category: CaseIterable, Sendable {
-        case halvesHorizontal, quarters, halvesVertical
+        case halvesHorizontal, quarters, halvesVertical, maximize, thirds
 
         fileprivate var layouts: [LayoutID] {
             switch self {
             case .halvesHorizontal: [.leftHalf, .rightHalf]
             case .quarters: [.topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter]
             case .halvesVertical: [.topHalf, .bottomHalf]
+            case .maximize: [.maximize]
+            case .thirds: [.firstThird, .centerThird, .lastThird]
             }
         }
     }
@@ -83,6 +85,35 @@ public struct SnapIslandModel: Sendable {
             }
             return Card(category: category, frame: frame, innerBounds: inner, zones: zones)
         }
+    }
+
+    public static func selection(zone: Zone?, inTopBand: Bool) -> LayoutID? {
+        zone?.layout ?? (inTopBand ? .maximize : nil)
+    }
+
+    /// Resolve explicit corner intent before consulting the asynchronous vacancy cache.
+    public static func edgeAction(
+        at point: CGPoint, bounds: CGRect, threshold: CGFloat, vacancy: () -> VacantSlot?
+    ) -> SnapAction? {
+        if let layout = corner(at: point, bounds: bounds, threshold: threshold) {
+            return .layout(layout, allowCycle: false)
+        }
+        let layout: LayoutID
+        if point.x - bounds.minX <= threshold { layout = .leftHalf }
+        else if bounds.maxX - point.x <= threshold { layout = .rightHalf }
+        else if point.y - bounds.minY <= threshold { layout = .maximize }
+        else if bounds.maxY - point.y <= threshold { layout = .bottomHalf }
+        else { return nil }
+        if let slot = vacancy() { return .fillVacant(slot) }
+        return .layout(layout, allowCycle: false)
+    }
+
+    private static func corner(at point: CGPoint, bounds: CGRect, threshold: CGFloat) -> LayoutID? {
+        let top = point.y - bounds.minY <= threshold
+        guard top || bounds.maxY - point.y <= threshold else { return nil }
+        if point.x - bounds.minX <= threshold { return top ? .topLeftQuarter : .bottomLeftQuarter }
+        if bounds.maxX - point.x <= threshold { return top ? .topRightQuarter : .bottomRightQuarter }
+        return nil
     }
 
     public func hitTest(panelPoint point: CGPoint) -> Zone? {

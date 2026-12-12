@@ -35,7 +35,7 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
             win.title = "Velo"
             win.styleMask = [.titled, .closable]
             win.isReleasedWhenClosed = false
-            win.setContentSize(NSSize(width: 520, height: 480))
+            win.setContentSize(NSSize(width: 540, height: 580))
             win.center()
             win.delegate = self
             window = win
@@ -136,7 +136,12 @@ private struct OnboardingRootView: View {
                     detail: L10n.text("onboarding.accessibilityDetail"),
                     granted: poller.axTrusted,
                     requestTitle: L10n.text("permissions.openSettings"),
-                    request: { openPrivacyPane("Privacy_Accessibility") }
+                    request: {
+                        // kAXTrustedCheckOptionPrompt is imported as mutable global state in Swift 6.
+                        let key = "AXTrustedCheckOptionPrompt"
+                        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                        openPrivacyPane("Privacy_Accessibility")
+                    }
                 )
                 permissionRow(
                     title: L10n.text("permissions.screenRecording"),
@@ -151,6 +156,7 @@ private struct OnboardingRootView: View {
             }
             .padding(.vertical, 4)
 
+            NativeTilingWarning()
             Spacer()
 
             HStack {
@@ -246,5 +252,34 @@ private struct OnboardingRootView: View {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
         }
+    }
+}
+
+struct NativeTilingWarning: View {
+    @State private var conflict = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if conflict {
+                Label(L10n.text("tiling.conflict"), systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(L10n.text("tiling.open")) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        guard #available(macOS 15, *) else { return }
+        let domain = UserDefaults.standard.persistentDomain(forName: "com.apple.WindowManager")
+        conflict = NativeTiling.hasConflict(
+            edge: domain?["EnableTilingByEdgeDrag"] as? Bool,
+            top: domain?["EnableTopTilingByEdgeDrag"] as? Bool
+        )
     }
 }

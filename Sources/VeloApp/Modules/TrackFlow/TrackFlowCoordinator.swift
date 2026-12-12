@@ -109,7 +109,7 @@ public final class TrackFlowCoordinator {
         eligibilityInFlight = true
 
         let snap = DisplayCache.shared.snapshot
-        let excludedBundleIDs = SettingsStore.shared.excludedBundleIDSet
+        let excludedBundleIDs = SettingsStore.shared.excludedBundleIDSet(for: .trackFlow)
         let excludeFullscreen = SettingsStore.shared.config.excludeFullscreen
         Task { @MainActor in
             defer { self.eligibilityInFlight = false }
@@ -134,6 +134,10 @@ public final class TrackFlowCoordinator {
                 }
                 guard self.isRunning, !Task.isCancelled, !self.isSessionActive else { return }
 
+                guard !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID, in: .trackFlow) else {
+                    self.clearTitlebarEligibility()
+                    return
+                }
                 let shouldNotify = !self.isTitlebarEligible
                     || self.eligibleTitlebarRect != titlebarRect
                     || self.eligibleWindow?.id != window.id
@@ -147,6 +151,12 @@ public final class TrackFlowCoordinator {
             } else {
                 self.clearTitlebarEligibility()
             }
+        }
+    }
+
+    public func invalidateExcludedTarget() {
+        if SettingsStore.shared.isExcluded(bundleID: eligibleWindow?.owner.bundleID, in: .trackFlow) {
+            clearTitlebarEligibility()
         }
     }
 
@@ -279,15 +289,16 @@ public final class TrackFlowCoordinator {
             let engine = WindowEngine.shared
             var target = capturedTarget
             if target == nil { target = await self.resolveFocusedWindow() }
+            guard !SettingsStore.shared.isExcluded(bundleID: target?.owner.bundleID, in: .trackFlow) else { return }
             let cycle = SettingsStore.shared.config.subsequentCycleEnabled
             switch selection {
             case .none:
                 break
             case .layout(let id):
-                _ = await engine.execute(action: .layout(id, allowCycle: cycle), on: target)
+                _ = await engine.execute(action: .layout(id, allowCycle: cycle), on: target, scope: .trackFlow)
             case .vacantSlot(let index):
                 guard capturedSlots.indices.contains(index), let target else { return }
-                _ = await engine.execute(action: .fillVacant(capturedSlots[index]), on: target)
+                _ = await engine.execute(action: .fillVacant(capturedSlots[index]), on: target, scope: .trackFlow)
             case .minimize:
                 guard let id = target?.id else { return }
                 _ = await engine.executeCommand(.minimize(id))
@@ -297,9 +308,9 @@ public final class TrackFlowCoordinator {
                 _ = await engine.executeCommand(.toggleNativeFullscreen(id))
                 engine.performHaptic()
             case .nextDisplay:
-                _ = await engine.execute(action: .moveDisplayOffset(1), on: target)
+                _ = await engine.execute(action: .moveDisplayOffset(1), on: target, scope: .trackFlow)
             case .previousDisplay:
-                _ = await engine.execute(action: .moveDisplayOffset(-1), on: target)
+                _ = await engine.execute(action: .moveDisplayOffset(-1), on: target, scope: .trackFlow)
             case .closeWindowStage:
                 guard let id = target?.id else { return }
                 engine.performHaptic(.levelChange)
@@ -327,7 +338,10 @@ public final class TrackFlowCoordinator {
         switch event.phase {
         case .began:
             // Pinch on an eligible titlebar starts a TrackFlow session directly.
-            guard isTitlebarEligible, !isSessionActive else { return }
+            guard isTitlebarEligible, !isSessionActive,
+                  eligibleTitlebarRect.contains(quartzLocation(of: event)),
+                  SettingsStore.shared.config.trackFlowRequiresOption != true || event.modifierFlags.contains(.option)
+            else { return }
             sessionAnchor = quartzLocation(of: event)
             gestureGeneration &+= 1
             gestureWindow = eligibleWindow

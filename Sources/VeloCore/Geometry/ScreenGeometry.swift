@@ -181,6 +181,10 @@ public struct DisplaySnapshot: Sendable, Equatable {
 
 /// Pure coordinate conversion & Stage Manager inset mathematics.
 public enum ScreenGeometry {
+    public static func switcherWidth(fitting: CGFloat, display: DisplayInfo?) -> CGFloat {
+        min(fitting, max(1, (display?.workArea.width ?? 1200) - 48))
+    }
+
     /// Default Stage Manager strip width when macOS does not already inset visibleFrame.
     public static let defaultStageManagerStripWidth: CGFloat = 172
 

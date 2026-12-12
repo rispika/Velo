@@ -147,6 +147,7 @@ public final class FootprintOverlay {
 
     /// Show or morph the footprint to `quartzFrame` (Quartz global coordinates).
     public func show(quartzFrame: CGRect, animated: Bool = true) {
+        let animated = SettingsStore.shared.config.shouldAnimateSnap(requested: animated)
         let flip = DisplayCache.shared.snapshot.appKitFlipY
         let frame = ScreenGeometry.quartzToAppKit(quartzFrame, appKitFlipY: flip)
 

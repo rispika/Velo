@@ -173,7 +173,8 @@ public final class DockPreviewController {
         }
         guard epoch == hoverEpoch, generation == latestGeneration, isPointerInDockZone else { return }
 
-        guard let item, let pid = item.runningPID, pid != ProcessInfo.processInfo.processIdentifier else {
+        guard let item, let pid = item.runningPID, pid != ProcessInfo.processInfo.processIdentifier,
+              !SettingsStore.shared.isExcluded(bundleID: item.bundleID, in: .dock) else {
             if isVisible { hide() }
             return
         }

@@ -79,7 +79,7 @@ private final class SnapIslandCardsView: NSView {
         let accentBorder = accent.blended(withFraction: 0.35, of: .white) ?? accent
 
         CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
+        CATransaction.setDisableActions(!animated || !SettingsStore.shared.config.animateSnaps)
         CATransaction.setAnimationDuration(0.09)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
         for (index, card) in model.cards.enumerated() {
@@ -177,6 +177,11 @@ public final class SnapIslandController {
         )
 
         guard !panel.isVisible else { return }
+        guard SettingsStore.shared.config.animateSnaps else {
+            panel.alphaValue = 1
+            panel.orderFront(nil)
+            return
+        }
         panel.alphaValue = 0
         panel.orderFront(nil)
         NSAnimationContext.runAnimationGroup { ctx in
@@ -186,25 +191,26 @@ public final class SnapIslandController {
         }
     }
 
-    public func updatePointer(quartzPoint: CGPoint, targetWindow: WindowDescriptor) {
+    public func updatePointer(quartzPoint: CGPoint, targetWindow: WindowDescriptor, inTopBand: Bool) {
         guard let panel, panel.isVisible, let cardsView, let displayID = activeDisplayID else { return }
         let screenPoint = ScreenGeometry.quartzToAppKit(
             quartzPoint, appKitFlipY: DisplayCache.shared.snapshot.appKitFlipY
         )
         let windowPoint = panel.convertPoint(fromScreen: screenPoint)
-        guard let zone = cardsView.zone(atWindowPoint: windowPoint) else {
+        let zone = cardsView.zone(atWindowPoint: windowPoint)
+        guard let layout = SnapIslandModel.selection(zone: zone, inTopBand: inTopBand) else {
             clearHover(animated: true)
             return
         }
 
-        if hoveredLayout != zone.layout {
-            hoveredLayout = zone.layout
-            cardsView.setHover(zone.layout, accent: accentColor, animated: true)
+        if hoveredLayout != layout {
+            hoveredLayout = layout
+            cardsView.setHover(layout, accent: accentColor, animated: true)
             WindowEngine.shared.performHaptic(.alignment)
         }
 
         let frame = WindowEngine.shared.previewPlan(
-            action: .layout(zone.layout, allowCycle: false),
+            action: .layout(layout, allowCycle: false),
             target: targetWindow,
             preferredDisplayID: displayID
         )?.primaryPlacement?.targetFrame

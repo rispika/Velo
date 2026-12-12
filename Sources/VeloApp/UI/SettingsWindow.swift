@@ -350,7 +350,8 @@ private struct ShortcutsSettingsView: View {
             .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
             .nextDisplay, .previousDisplay, .makeLarger, .makeSmaller,
         ]),
-        ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad]),
+    ] + ShortcutActionID.extendedGroups + [
+        ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad, .autoTileMaster]),
         ("shortcuts.quickActions", [.hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
     ]
 
@@ -421,6 +422,7 @@ private struct SnappingSettingsView: View {
 
     var body: some View {
         Form {
+            NativeTilingWarning()
             Section(L10n.text("snapping.title")) {
                 boolToggle(L10n.text("snapping.edge"), \.edgeSnapEnabled,
                            hint: L10n.text("snapping.edge.hint"))
@@ -446,6 +448,11 @@ private struct TrackFlowSettingsView: View {
             Section(L10n.text("trackFlow.title")) {
                 boolToggle(L10n.text("trackFlow.enable"), \.trackFlowEnabled,
                            hint: L10n.text("trackFlow.enable.hint"))
+                Toggle(L10n.text("trackFlow.option"), isOn: Binding(
+                    get: { viewModel.config.trackFlowRequiresOption == true },
+                    set: { enabled in viewModel.update { $0.trackFlowRequiresOption = enabled } }
+                ))
+                Text(L10n.text("trackFlow.optionHint")).font(.caption).foregroundStyle(.secondary)
                 boolToggle(L10n.text("trackFlow.divider"), \.splitDividerEnabled,
                            hint: L10n.text("trackFlow.divider.hint"))
             }
@@ -544,6 +551,12 @@ private struct DockSettingsView: View {
     }
 
     private func displayTitle(_ display: DisplayInfo) -> String {
+        if let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.id
+        }) {
+            let primary = display.isPrimary ? L10n.text("display.primary") : ""
+            return "\(screen.localizedName)\(primary) · \(Int(display.bounds.width)) × \(Int(display.bounds.height))"
+        }
         let index = (displays.firstIndex { $0.id == display.id } ?? 0) + 1
         let primary = display.isPrimary ? L10n.text("display.primary") : ""
         return L10n.format(
@@ -610,8 +623,10 @@ private struct SwitcherSettingsView: View {
 private struct ExclusionsSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
 
+    @State private var scope: ExclusionScope = .all
+
     private var excluded: [String] {
-        viewModel.config.excludedBundleIDs
+        viewModel.config[exclusions: scope]
     }
 
     var body: some View {
@@ -621,6 +636,14 @@ private struct ExclusionsSettingsView: View {
                            hint: L10n.text("exclusions.fullScreen.hint"))
             }
 
+            Section {
+                Picker(L10n.text("exclusions.scope"), selection: $scope) {
+                    ForEach(ExclusionScope.allCases, id: \.self) { module in
+                        Text(L10n.text("exclusions." + module.rawValue)).tag(module)
+                    }
+                }
+                Text(L10n.text("exclusions.scopeHint")).font(.caption).foregroundStyle(.secondary)
+            }
             Section(L10n.format("exclusions.count", excluded.count)) {
                 if excluded.isEmpty {
                     Text(L10n.text("exclusions.empty")).foregroundStyle(.secondary)
@@ -668,14 +691,14 @@ private struct ExclusionsSettingsView: View {
 
     private func add(_ bundleID: String) {
         viewModel.update { cfg in
-            if !cfg.excludedBundleIDs.contains(bundleID) {
-                cfg.excludedBundleIDs.append(bundleID)
+            if !cfg[exclusions: scope].contains(bundleID) {
+                cfg[exclusions: scope].append(bundleID)
             }
         }
     }
 
     private func remove(_ bundleID: String) {
-        viewModel.update { $0.excludedBundleIDs.removeAll { $0 == bundleID } }
+        viewModel.update { $0[exclusions: scope].removeAll { $0 == bundleID } }
     }
 
     private func chooseApp() {

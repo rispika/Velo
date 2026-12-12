@@ -7,6 +7,7 @@ import VeloCore
 public final class AppCoordinator: NSObject, NSApplicationDelegate {
     public static let shared = AppCoordinator()
 
+    private var frontBundleID: String?
     private var policyGeneration: UInt64 = 0
     private var permissionTimer: Timer?
     private var intentHandlerID: UUID?
@@ -91,6 +92,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 _ = HotKeyCenter.shared.reload()
                 MenuBarController.shared.setVisible(SettingsStore.shared.config.showMenuBarIcon)
+                TrackFlowCoordinator.shared.invalidateExcludedTarget()
                 self?.syncLaunchAtLogin()
                 self?.publishTapPolicy()
             }
@@ -105,12 +107,22 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.refreshFullscreenSuspension() }
         }
         wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.refreshFullscreenSuspension() }
+            Task { @MainActor in
+                self?.frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                self?.refreshFullscreenSuspension()
+                self?.publishTapPolicy()
+            }
         }
 
+        frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         refreshFullscreenSuspension()
         publishTapPolicy()
         startEventHubOrWatchPermission()
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindowController.shared.show()
+        return true
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -192,10 +204,13 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             snapIslandEnabled: cfg.snapIslandEnabled,
             aeroShakeEnabled: cfg.aeroShakeEnabled,
             trackFlowEnabled: cfg.trackFlowEnabled,
+            trackFlowRequiresOption: cfg.trackFlowRequiresOption == true,
             dockPreviewEnabled: cfg.dockPreviewEnabled,
             flickDockEnabled: cfg.flickDockEnabled,
             dockLockEnabled: cfg.dockLockEnabled && prereqs.isSatisfied && !isFullscreenActive,
-            commandTabPlusEnabled: cfg.commandTabPlusEnabled,
+            commandTabPlusEnabled: cfg.commandTabPlusEnabled && !SettingsStore.shared.isExcluded(
+                bundleID: frontBundleID, in: .commandTab
+            ),
             cmdTabWindowCount: cmdTabWindowCount,
             cmdTabWindowCountEpoch: cmdTabWindowCountEpoch,
             missionControlProEnabled: cfg.missionControlProEnabled,
@@ -205,7 +220,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             missionControlCloseButtonToken: missionControlCloseButtonToken,
             trackFlowTitlebarRect: trackFlowTitlebarRect,
             dockPreviewPanelRect: dockPreviewPanelRect,
-            splitDividerHotRect: splitDividerHotRect,
+            splitDividerHotRect: cfg.splitDividerEnabled ? splitDividerHotRect : .zero,
             maximizeUndoID: undo?.id ?? 0,
             maximizeUndoCommittedAt: undo?.committedAt ?? 0,
             maximizeUndoDeadline: undo?.deadline ?? 0,

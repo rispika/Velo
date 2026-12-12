@@ -10,7 +10,7 @@ public final class MissionControlProController {
     public private(set) var isMissionControlActive = false
     public var onMissionControlStateChanged: ((Bool) -> Void)?
 
-    private static let pollInterval: TimeInterval = 0.25
+    private var lastPoll: TimeInterval = 0
     private static let hoverResolveInterval: TimeInterval = 0.033
 
     private var pollTimer: Timer?
@@ -61,10 +61,17 @@ public final class MissionControlProController {
             return
         }
         guard pollTimer == nil else { return }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+        schedulePoll()
+        poll()
+    }
+
+    private func schedulePoll() {
+        pollTimer?.invalidate()
+        let delay = MissionControlHitTesting.pollInterval(sceneDetected: sceneConfirmCount > 0)
+        pollTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
-        poll()
+        pollTimer?.tolerance = delay * 0.1
     }
 
     private func stopPolling() {
@@ -78,9 +85,13 @@ public final class MissionControlProController {
         guard pollTimer != nil, !pollInFlight else { return }
         let displays = DisplayCache.shared.snapshot
         let generation = sceneGeneration
+        lastPoll = ProcessInfo.processInfo.systemUptime
         pollInFlight = true
         Task { @MainActor in
-            defer { self.pollInFlight = false }
+            defer {
+                self.pollInFlight = false
+                if self.pollTimer != nil { self.schedulePoll() }
+            }
             let next = await AXExecutor.shared.run {
                 AXIsProcessTrusted() ? MissionControlScene.read(displays: displays) : nil
             }
@@ -117,7 +128,11 @@ public final class MissionControlProController {
     // MARK: - Hover and panel
 
     public func handleMotion(_ motion: CoalescedMotion) {
-        guard isMissionControlActive else { return }
+        guard isMissionControlActive else {
+            // Wake promptly when pointer activity resumes, without polling AX for every move.
+            if ProcessInfo.processInfo.systemUptime - lastPoll >= 0.5 { poll() }
+            return
+        }
         lastMotionPoint = motion.location
         let onCloseButton = MissionControlHitTesting.closeDiscContains(motion.location, in: closeButtonQuartzFrame)
         closePanel?.setPointerHovered(onCloseButton)

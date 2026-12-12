@@ -166,7 +166,8 @@ public final class CommandTabPlusController {
     private func apps() -> [NSRunningApplication] {
         let running = WindowIndex.shared.regularRunningApps()
         var byPID: [pid_t: NSRunningApplication] = [:]
-        for app in running { byPID[app.processIdentifier] = app }
+        let excluded = SettingsStore.shared.excludedBundleIDSet(for: .commandTab)
+        for app in running where !excluded.contains(app.bundleIdentifier ?? "") { byPID[app.processIdentifier] = app }
         return mruPIDs.compactMap { byPID[$0] }
     }
 
@@ -785,18 +786,17 @@ public final class CommandTabPlusController {
         guard let panel, let content = panel.contentView else { return }
         rootStack?.layoutSubtreeIfNeeded()
         let fit = rootStack?.fittingSize ?? content.fittingSize
-        let maxW = max(320, (NSScreen.main?.visibleFrame.width ?? 1200) - 48)
-        let size = CGSize(width: min(fit.width, maxW), height: fit.height)
 
         // Center on the display containing the pointer (Quartz -> AppKit conversion).
         let snap = DisplayCache.shared.snapshot
         let mouseQ = ScreenGeometry.appKitToQuartz(NSEvent.mouseLocation, appKitFlipY: snap.appKitFlipY)
         let display = snap.display(containing: mouseQ) ?? snap.primary
+        let size = CGSize(width: ScreenGeometry.switcherWidth(fitting: fit.width, display: display), height: fit.height)
         var centerAppKit = CGPoint(x: NSScreen.main?.frame.midX ?? size.width / 2,
                                    y: (NSScreen.main?.frame.midY ?? 0))
         if let display {
             centerAppKit = ScreenGeometry.quartzToAppKit(
-                CGPoint(x: display.bounds.midX, y: display.bounds.midY - display.bounds.height * 0.22),
+                CGPoint(x: display.workArea.midX, y: display.bounds.midY - display.bounds.height * 0.22),
                 appKitFlipY: snap.appKitFlipY
             )
         }

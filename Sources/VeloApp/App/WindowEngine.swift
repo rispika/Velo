@@ -48,6 +48,10 @@ public final class WindowEngine {
         )
     }
 
+    public func beginDividerResize(_ plan: PlacementPlan, windows: [WindowDescriptor]) {
+        history.beginDividerResize(plan, windows: windows)
+    }
+
     /// Apply a pre-planned `PlacementPlan` off-main via per-PID striped `AXExecutor` and commit verified history.
     @discardableResult
     public func commit(plan: PlacementPlan) async -> Bool {
@@ -79,6 +83,7 @@ public final class WindowEngine {
     public func execute(
         action: SnapAction,
         on target: WindowDescriptor? = nil,
+        scope: ExclusionScope = .snapping,
         preferredDisplayID: CGDirectDisplayID? = nil
     ) async -> Bool {
         let snap = DisplayCache.shared.snapshot
@@ -91,7 +96,7 @@ public final class WindowEngine {
             }
         }
         guard let win = resolvedTarget else { return false }
-        guard !SettingsStore.shared.isExcluded(bundleID: win.owner.bundleID) else { return false }
+        guard !SettingsStore.shared.isExcluded(bundleID: win.owner.bundleID, in: scope) else { return false }
         if SettingsStore.shared.config.excludeFullscreen && win.state.isFullscreen { return false }
 
         if case .restore = action {
@@ -187,6 +192,8 @@ public final class WindowEngine {
         }
         let survivingIDs = Set(remaining.map(\.id))
         let stillAlive = currentVisible.filter { survivingIDs.contains($0.id) }
+        let excluded = SettingsStore.shared.excludedBundleIDSet(for: .snapping)
+        guard !stillAlive.contains(where: { excluded.contains($0.owner.bundleID) }) else { return }
         guard let plan = SnapPlanner.planReflow(
             remaining: stillAlive,
             display: currentDisplay,
@@ -203,33 +210,15 @@ public final class WindowEngine {
         let cycle = cfg.subsequentCycleEnabled
 
         Task { @MainActor in
+            if let snap = action.snapAction(cycle: cycle) {
+                _ = await execute(action: snap)
+                return
+            }
+            if let preset = action.tilePreset {
+                _ = await autoTile(preset)
+                return
+            }
             switch action {
-            case .leftHalf:          _ = await execute(action: .layout(.leftHalf, allowCycle: cycle))
-            case .rightHalf:         _ = await execute(action: .layout(.rightHalf, allowCycle: cycle))
-            case .topHalf:           _ = await execute(action: .layout(.topHalf, allowCycle: cycle))
-            case .bottomHalf:        _ = await execute(action: .layout(.bottomHalf, allowCycle: cycle))
-            case .centerHalf:        _ = await execute(action: .layout(.centerHalf, allowCycle: cycle))
-            case .maximize:          _ = await execute(action: .layout(.maximize, allowCycle: cycle))
-            case .almostMaximize:    _ = await execute(action: .layout(.almostMaximize, allowCycle: false))
-            case .maximizeHeight:    _ = await execute(action: .layout(.maximizeHeight, allowCycle: false))
-            case .center:            _ = await execute(action: .layout(.center, allowCycle: cycle))
-            case .restore:           _ = await execute(action: .restore)
-            case .firstThird:        _ = await execute(action: .layout(.firstThird, allowCycle: false))
-            case .centerThird:       _ = await execute(action: .layout(.centerThird, allowCycle: false))
-            case .lastThird:         _ = await execute(action: .layout(.lastThird, allowCycle: false))
-            case .firstTwoThirds:    _ = await execute(action: .layout(.firstTwoThirds, allowCycle: false))
-            case .lastTwoThirds:     _ = await execute(action: .layout(.lastTwoThirds, allowCycle: false))
-            case .topLeftQuarter:    _ = await execute(action: .layout(.topLeftQuarter, allowCycle: false))
-            case .topRightQuarter:   _ = await execute(action: .layout(.topRightQuarter, allowCycle: false))
-            case .bottomLeftQuarter: _ = await execute(action: .layout(.bottomLeftQuarter, allowCycle: false))
-            case .bottomRightQuarter:_ = await execute(action: .layout(.bottomRightQuarter, allowCycle: false))
-            case .nextDisplay:       _ = await execute(action: .moveDisplayOffset(1))
-            case .previousDisplay:   _ = await execute(action: .moveDisplayOffset(-1))
-            case .makeLarger:        _ = await execute(action: .scale(delta: 40))
-            case .makeSmaller:       _ = await execute(action: .scale(delta: -40))
-            case .autoTileTwo:       _ = await autoTile(.twoColumns)
-            case .autoTileThree:     _ = await autoTile(.threeColumns)
-            case .autoTileQuad:      _ = await autoTile(.quadGrid)
             case .hideAllWindows:    _ = toggleHideAll()
             case .hideOtherWindows:
                 if let front = NSWorkspace.shared.frontmostApplication {
@@ -245,6 +234,7 @@ public final class WindowEngine {
                 if let front = NSWorkspace.shared.frontmostApplication {
                     _ = await executeCommand(.quitApp(WindowIndex.shared.appInstance(for: front)))
                 }
+            default: assertionFailure("Unmapped shortcut")
             }
         }
     }
@@ -260,7 +250,7 @@ public final class WindowEngine {
               let displayID = lead.displayID ?? snap.primary?.id else { return false }
         let onDisplay = visible.filter {
             $0.displayID == displayID
-                && !SettingsStore.shared.isExcluded(bundleID: $0.owner.bundleID)
+                && !SettingsStore.shared.isExcluded(bundleID: $0.owner.bundleID, in: .snapping)
                 && !$0.state.isFullscreen
         }
         guard let plan = SnapPlanner.plan(

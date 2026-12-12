@@ -112,17 +112,20 @@ final class VeloCoreTests: XCTestCase {
 
     func testSnapIslandCardGeometryAndLayouts() {
         let island = SnapIslandModel()
-        XCTAssertEqual(island.bounds, CGRect(x: 0, y: 0, width: 388, height: 94))
-        XCTAssertEqual(island.cards.map(\.category), [.halvesHorizontal, .quarters, .halvesVertical])
+        XCTAssertEqual(island.bounds, CGRect(x: 0, y: 0, width: 636, height: 94))
+        XCTAssertEqual(island.cards.map(\.category), [.halvesHorizontal, .quarters, .halvesVertical, .maximize, .thirds])
         XCTAssertEqual(island.cards.map { $0.zones.map(\.layout) }, [
             [.leftHalf, .rightHalf],
             [.topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter],
             [.topHalf, .bottomHalf],
+            [.maximize], [.firstThird, .centerThird, .lastThird],
         ])
         XCTAssertEqual(island.cards.map(\.frame), [
             CGRect(x: 14, y: 12, width: 112, height: 70),
             CGRect(x: 138, y: 12, width: 112, height: 70),
             CGRect(x: 262, y: 12, width: 112, height: 70),
+            CGRect(x: 386, y: 12, width: 112, height: 70),
+            CGRect(x: 510, y: 12, width: 112, height: 70),
         ])
         for (index, card) in island.cards.enumerated() {
             XCTAssertEqual(card.innerBounds, card.frame.insetBy(dx: 5, dy: 5))
@@ -200,6 +203,7 @@ final class VeloCoreTests: XCTestCase {
             [6, 2.5, 2.5, 2.5], [2.5, 6, 2.5, 2.5],
             [2.5, 2.5, 6, 2.5], [2.5, 2.5, 2.5, 6],
             [6, 6, 2.5, 2.5], [2.5, 2.5, 6, 6],
+            [6, 6, 6, 6], [6, 2.5, 6, 2.5], [2.5, 2.5, 2.5, 2.5], [2.5, 6, 2.5, 6],
         ])
     }
 
@@ -862,5 +866,134 @@ final class VeloCoreTests: XCTestCase {
         let avgMicros = Double(elapsedNS) / Double(iterations) / 1000.0
         print("[BENCH] Full concrete callback (TripleBuffer+Router+Telemetry) avg = \(String(format: "%.3f", avgMicros)) µs over \(iterations) events")
         XCTAssertLessThan(avgMicros, 5.0)
+    }
+}
+
+extension VeloCoreTests {
+    func testDividerOnlyOwnsLocalGapAndRestoresBothPreDragFrames() throws {
+        let snap = makeDualDisplayFixture()
+        let display = try XCTUnwrap(snap.primary)
+        let windows = [LayoutID.leftHalf, .rightHalf].enumerated().map { index, layout in
+            makeWindow(id: UInt32(index + 1), frame: layout.normalizedRect.resolved(in: display.workArea, gap: 8))
+        }
+        let seam = try XCTUnwrap(SnapPlanner.detectSeams(on: display, windows: windows, gap: 8).first)
+        let grip = seam.handleRect(anchor: CGPoint(x: 960, y: 400), windows: windows)
+        XCTAssertEqual(grip, CGRect(x: 956, y: 358, width: 8, height: 84))
+        XCTAssertFalse(grip.contains(CGPoint(x: 955, y: 400)))
+        XCTAssertFalse(grip.contains(CGPoint(x: 965, y: 400)))
+        XCTAssertFalse(grip.contains(CGPoint(x: 960, y: 800)))
+        let plan = try XCTUnwrap(SnapPlanner.planSeamResize(
+            seam: seam, delta: CGVector(dx: 100, dy: 0), windows: windows, displays: snap, gap: 8
+        ))
+        var history = WindowHistory()
+        history.recordVerifiedSnap(windowID: windows[0].id, previousFrame: .zero,
+                                   appliedFrame: windows[0].frame!, isMaximize: false, now: 0)
+        history.beginDividerResize(plan, windows: windows)
+        for placement in plan.placements {
+            XCTAssertTrue(placement.recordHistory)
+            history.recordVerifiedSnap(windowID: placement.windowID, previousFrame: placement.targetFrame,
+                                       appliedFrame: placement.targetFrame, isMaximize: false, now: 1)
+        }
+        for window in windows {
+            XCTAssertEqual(history.popRestoreFrame(for: window.id), window.frame)
+        }
+    }
+
+    func testIslandFallbackAndCornerPriority() {
+        XCTAssertEqual(SnapIslandModel.selection(zone: nil, inTopBand: true), .maximize)
+        XCTAssertNil(SnapIslandModel.selection(zone: nil, inTopBand: false))
+        XCTAssertEqual(SnapIslandModel.selection(zone: SnapIslandModel().cards.last?.zones.first,
+                                                inTopBand: true), .firstThird)
+        let bounds = CGRect(x: -1200, y: -800, width: 1200, height: 800)
+        let points: [(CGFloat, CGFloat, LayoutID)] = [
+            (-1199, -799, .topLeftQuarter), (-1, -799, .topRightQuarter),
+            (-1199, -1, .bottomLeftQuarter), (-1, -1, .bottomRightQuarter)
+        ]
+        let slot = VacantSlot(id: "half", displayID: 2, normalized: LayoutID.leftHalf.normalizedRect,
+                              resolvedFrame: bounds, label: "Half")
+        for (x, y, layout) in points {
+            let action = SnapIslandModel.edgeAction(at: CGPoint(x: x, y: y), bounds: bounds, threshold: 20) { slot }
+            XCTAssertEqual(action, .layout(layout, allowCycle: false))
+        }
+        XCTAssertEqual(SnapIslandModel.edgeAction(at: CGPoint(x: -1199, y: -400), bounds: bounds,
+                                                  threshold: 20) { slot }, .fillVacant(slot))
+    }
+
+    func testLegacyAndScopedExclusions() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        var legacy = VeloConfiguration()
+        legacy.excludedBundleIDs = ["legacy"]
+        let data = try JSONEncoder().encode(legacy)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("moduleExclusions"))
+        try store.importJSON(data)
+        for scope in ExclusionScope.allCases {
+            XCTAssertTrue(store.isExcluded(bundleID: "legacy", in: scope))
+            if scope != .all { store.update { $0[exclusions: scope] = [scope.rawValue] } }
+        }
+        let reopened = SettingsStore(defaults: defaults)
+        for scope in ExclusionScope.allCases where scope != .all {
+            for other in ExclusionScope.allCases {
+                XCTAssertEqual(reopened.isExcluded(bundleID: scope.rawValue, in: other), scope == other)
+            }
+        }
+    }
+
+    func testOptionGatePassesTabScrollingThrough() {
+        var output = TapOutput(ring: SPSCRingBuffer<TapIntent>(capacity: 64),
+                               motionBox: TripleBuffer<CoalescedMotion>(initial: CoalescedMotion()))
+        var state = TapState()
+        let policy = TapPolicy(generation: 1, isReady: true, trackFlowRequiresOption: true,
+                               trackFlowTitlebarRect: CGRect(x: 0, y: 0, width: 800, height: 38))
+        for held in [false, true] {
+            let sample = InputSample(timestamp: 1, kind: .scrollWheel, location: CGPoint(x: 200, y: 20),
+                                     deltaX: 15, modifiers: held ? .option : [], scrollPhase: .began)
+            XCTAssertEqual(EventRouter.route(sample: sample, policy: policy, state: &state, output: &output),
+                           held ? .consume : .pass)
+        }
+    }
+
+    func testCommonKeyLabels() {
+        let codes: [UInt32] = [23, 22, 26, 28, 25, 29, 33, 30, 41, 39, 43, 47, 44, 27, 24, 42, 50, 48, 53, 51, 117]
+        XCTAssertEqual(codes.map(ShortcutBinding.keyLabel), Array("567890[];',./-=\\\u{60}⇥⎋⌫⌦").map(String.init))
+        XCTAssertFalse(ShortcutBinding.keyLabel(for: 49).hasPrefix("#"))
+        let functions: [UInt32] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+        XCTAssertEqual(functions.map(ShortcutBinding.keyLabel), (1...12).map { "F\($0)" })
+    }
+
+    func testExtendedActionsAndPresets() {
+        let ids = ShortcutActionID.extendedGroups.flatMap(\.ids)
+        XCTAssertEqual(Set(ids).count, 33)
+        for action in ids {
+            XCTAssertNotNil(action.snapAction(cycle: true))
+            if let layout = LayoutID(rawValue: action.rawValue) {
+                XCTAssertEqual(action.snapAction(cycle: true), .layout(layout, allowCycle: false))
+            }
+        }
+        XCTAssertEqual(ShortcutActionID.autoTileMaster.tilePreset, .masterAndStack)
+        XCTAssertEqual(ShortcutActionID.moveLeft.snapAction(cycle: false), .moveBy(CGVector(dx: -10, dy: 0)))
+        XCTAssertEqual(ShortcutActionID.widen.snapAction(cycle: false), .resizeBy(.right, 10))
+    }
+
+    func testNativeTilingAndPreviewPreferences() {
+        XCTAssertTrue(NativeTiling.hasConflict(edge: true, top: false))
+        XCTAssertTrue(NativeTiling.hasConflict(edge: false, top: true))
+        XCTAssertTrue(NativeTiling.hasConflict(edge: nil, top: nil))
+        XCTAssertFalse(NativeTiling.hasConflict(edge: false, top: false))
+        var config = VeloConfiguration()
+        XCTAssertTrue(config.shouldAnimateSnap(requested: true))
+        XCTAssertFalse(config.shouldAnimateSnap(requested: false))
+        config.animateSnaps = false
+        XCTAssertFalse(config.shouldAnimateSnap(requested: true))
+    }
+
+    func testIdlePollingAndSecondaryScreenSizing() {
+        XCTAssertGreaterThanOrEqual(MissionControlHitTesting.pollInterval(sceneDetected: false), 2)
+        XCTAssertLessThanOrEqual(MissionControlHitTesting.pollInterval(sceneDetected: true), 0.25)
+        let display = makeDualDisplayFixture().display(withID: 3)
+        XCTAssertEqual(ScreenGeometry.switcherWidth(fitting: 3000, display: display), 2512)
+        XCTAssertEqual(ScreenGeometry.switcherWidth(fitting: 500, display: display), 500)
     }
 }

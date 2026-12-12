@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+usage() {
+    echo "usage: velo layout ID | tile PRESET | snapshot save|restore | stash left|right|bottom|peek" >&2
+    exit 64
+}
+[ "$#" -eq 2 ] || usage
+case "$1" in
+    layout|tile|snapshot|stash) ;;
+    *) usage ;;
+esac
+case "$2" in
+    ''|*[!a-zA-Z0-9]*) usage ;;
+esac
+exec /usr/bin/open -g "velo://$1/$2"

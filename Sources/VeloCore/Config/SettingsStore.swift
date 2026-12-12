@@ -3,6 +3,9 @@ import Foundation
 
 /// Action bound to a global keyboard shortcut (covers all layouts + quick actions + auto-tile).
 public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifiable {
+    case left70, right30, left30, right70
+    case stashLeft, stashRight, stashBottom, peek
+    case tileWide, tileLeft70, tileRight70
     // Core layouts
     case leftHalf, rightHalf, topHalf, bottomHalf, centerHalf
     case maximize, almostMaximize, maximizeHeight, center, restore
@@ -27,6 +30,7 @@ public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifia
     public var id: String { rawValue }
 
     public static let extendedGroups: [(titleKey: String, ids: [ShortcutActionID])] = [
+        ("power.wide", [.left70, .right30, .left30, .right70, .centerHalf]),
         ("shortcuts.columns", [.firstFourth, .secondFourth, .thirdFourth, .lastFourth, .firstThreeFourths, .lastThreeFourths]),
         ("shortcuts.sixths", [
             .topLeftSixth, .topCenterSixth, .topRightSixth, .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth,
@@ -47,6 +51,9 @@ public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifia
 
     public var tilePreset: AutoTilePreset? {
         switch self {
+        case .tileWide: .wide
+        case .tileLeft70: .left70
+        case .tileRight70: .right70
         case .autoTileTwo: .twoColumns
         case .autoTileThree: .threeColumns
         case .autoTileQuad: .quadGrid
@@ -187,6 +194,19 @@ public enum ExclusionScope: String, CaseIterable, Sendable {
 }
 
 /// Codable snapshot of all Velo preferences (supports 1-click JSON export/import).
+public struct PowerOptions: Codable, Equatable, Sendable {
+    public var dragEnabled = false
+    public var background = true
+    public var move = DragChord.controlOption
+    public var resize = DragChord.controlOptionShift
+    public var autoRestore = false
+    public var island = IslandPreset.standard
+    public var flat = false
+    public var optionTab = false
+    public var bypassVM = true
+    public var stash = false
+}
+
 public struct VeloConfiguration: Sendable, Codable, Equatable {
     public var edgeSnapEnabled: Bool = true
     public var snapIslandEnabled: Bool = true
@@ -198,6 +218,23 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
     public var flickDockEnabled: Bool = true
     public var dockLockEnabled: Bool = false
     public var dockLockDisplayUUID: String? = nil
+    // Optional storage keeps pre-Wave 2 JSON decodable.
+    private var powerOptions: PowerOptions?
+    public var power: PowerOptions {
+        get { powerOptions ?? PowerOptions() }
+        set {
+            // Supply new defaults for older configurations only when enabling Stash.
+            if newValue.stash && powerOptions?.stash != true {
+                let defaults = Self.defaultShortcuts()
+                for action in [ShortcutActionID.stashLeft, .stashRight, .stashBottom, .peek] {
+                    if shortcuts[action.rawValue] == nil, let binding = defaults[action.rawValue],
+                       !shortcuts.values.contains(binding) { shortcuts[action.rawValue] = binding }
+                }
+            }
+            powerOptions = newValue
+        }
+    }
+
     public var commandTabPlusEnabled: Bool = true
     public var missionControlProEnabled: Bool = true
     public var respectStageManager: Bool = true
@@ -248,6 +285,10 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
         let optCmd: InputModifiers = [.option, .command]
         let ctrlOptCmd: InputModifiers = [.control, .option, .command]
         return [
+            ShortcutActionID.stashLeft.rawValue: ShortcutBinding(keyCode: 0x7B, modifiers: [.control, .command, .shift]),
+            ShortcutActionID.stashRight.rawValue: ShortcutBinding(keyCode: 0x7C, modifiers: [.control, .command, .shift]),
+            ShortcutActionID.stashBottom.rawValue: ShortcutBinding(keyCode: 0x7D, modifiers: [.control, .command, .shift]),
+            ShortcutActionID.peek.rawValue: ShortcutBinding(keyCode: 0x7E, modifiers: [.control, .command, .shift]),
             ShortcutActionID.leftHalf.rawValue:          ShortcutBinding(keyCode: 0x7B, modifiers: ctrlOpt),
             ShortcutActionID.rightHalf.rawValue:         ShortcutBinding(keyCode: 0x7C, modifiers: ctrlOpt),
             ShortcutActionID.maximize.rawValue:          ShortcutBinding(keyCode: 0x7E, modifiers: ctrlOpt),

@@ -68,6 +68,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
         // 5. Route shared EventHub intents & coalesced motion to remaining modules
         intentHandlerID = EventHub.shared.addIntentHandler { intent in
+            PowerController.shared.handle(intent)
             CommandTabPlusController.shared.handleIntent(intent)
             MissionControlProController.shared.handleIntent(intent)
             DockPreviewController.shared.handleIntent(intent)
@@ -75,6 +76,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             FlickDockController.shared.handleIntent(intent)
         }
         motionHandlerID = EventHub.shared.addMotionHandler { motion in
+            if let start = motion.modifierStart {
+                PowerController.shared.drag(to: motion.location, start: start)
+                return
+            }
             MissionControlProController.shared.handleMotion(motion)
             DockPreviewController.shared.handleMotion(motion)
             SplitDividerController.shared.handleMotion(motion)
@@ -90,6 +95,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         let wnc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: SettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                if !SettingsStore.shared.config.power.stash { PowerController.shared.restoreAll() }
                 _ = HotKeyCenter.shared.reload()
                 MenuBarController.shared.setVisible(SettingsStore.shared.config.showMenuBarIcon)
                 TrackFlowCoordinator.shared.invalidateExcludedTarget()
@@ -114,10 +120,23 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
         }
 
+        nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in PowerController.shared.screenChanged() }
+        }
+        wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in PowerController.shared.screenChanged() }
+        }
         frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         refreshFullscreenSuspension()
         publishTapPolicy()
         startEventHubOrWatchPermission()
+    }
+
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let route = VeloRoute(url) else { continue }
+            Task { @MainActor in await PowerController.shared.run(route) }
+        }
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -126,6 +145,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        PowerController.shared.restoreAll()
         permissionTimer?.invalidate()
         if let id = intentHandlerID { EventHub.shared.removeHandler(id) }
         if let id = motionHandlerID { EventHub.shared.removeHandler(id) }
@@ -196,7 +216,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         let undo = WindowEngine.shared.activeMaximizeUndo
 
         policyGeneration &+= 1
-        let policy = TapPolicy(
+        var policy = TapPolicy(
             generation: policyGeneration,
             isReady: AXIsProcessTrusted(),
             isRecordingShortcut: isRecordingShortcut,
@@ -208,7 +228,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             dockPreviewEnabled: cfg.dockPreviewEnabled,
             flickDockEnabled: cfg.flickDockEnabled,
             dockLockEnabled: cfg.dockLockEnabled && prereqs.isSatisfied && !isFullscreenActive,
-            commandTabPlusEnabled: cfg.commandTabPlusEnabled && !SettingsStore.shared.isExcluded(
+            commandTabPlusEnabled: cfg.commandTabPlusEnabled
+                && !(cfg.power.bypassVM && Switcher.passthrough(frontBundleID))
+                && !SettingsStore.shared.isExcluded(
                 bundleID: frontBundleID, in: .commandTab
             ),
             cmdTabWindowCount: cmdTabWindowCount,
@@ -227,6 +249,11 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             dockRevealGuards: guards,
             dockHoverBounds: DisplayCache.shared.dockHoverZones()
         )
+        policy.switcherTrigger = cfg.power.optionTab ? .option : .command
+        if cfg.power.dragEnabled && cfg.power.move != cfg.power.resize {
+            policy.moveChord = cfg.power.move.modifiers
+            policy.resizeChord = cfg.power.resize.modifiers
+        }
         EventHub.shared.publishPolicy(policy)
     }
 

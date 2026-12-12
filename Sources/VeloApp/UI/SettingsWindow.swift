@@ -342,7 +342,7 @@ private struct ShortcutsSettingsView: View {
 
     private static let groups: [(titleKey: String, ids: [ShortcutActionID])] = [
         ("shortcuts.layouts", [
-            .leftHalf, .rightHalf, .topHalf, .bottomHalf, .centerHalf,
+            .leftHalf, .rightHalf, .topHalf, .bottomHalf,
             .maximize, .almostMaximize, .maximizeHeight, .center, .restore,
         ]),
         ("shortcuts.zones", [
@@ -351,7 +351,8 @@ private struct ShortcutsSettingsView: View {
             .nextDisplay, .previousDisplay, .makeLarger, .makeSmaller,
         ]),
     ] + ShortcutActionID.extendedGroups + [
-        ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad, .autoTileMaster]),
+        ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad, .autoTileMaster, .tileWide, .tileLeft70, .tileRight70]),
+        ("power.stash", [.stashLeft, .stashRight, .stashBottom, .peek]),
         ("shortcuts.quickActions", [.hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
     ]
 
@@ -418,6 +419,8 @@ private struct ShortcutsSettingsView: View {
 // MARK: - 3. Snapping & Island
 
 private struct SnappingSettingsView: View {
+    @ObservedObject private var controller = PowerController.shared
+    @State private var profileName = ""
     @ObservedObject var viewModel: SettingsViewModel
 
     var body: some View {
@@ -430,8 +433,49 @@ private struct SnappingSettingsView: View {
                            hint: L10n.text("snapping.unsnap.hint"))
                 boolToggle(L10n.text("snapping.island"), \.snapIslandEnabled,
                            hint: L10n.text("snapping.island.hint"))
+                Picker(L10n.text("power.island"), selection: storeBinding(\.power.island)) {
+                    ForEach(IslandPreset.allCases, id: \.self) { preset in
+                        Text(L10n.text("island." + preset.rawValue)).tag(preset)
+                    }
+                }
                 boolToggle("Aero Shake", \.aeroShakeEnabled,
                            hint: L10n.text("snapping.aeroShake.hint"))
+            }
+            Section {
+                boolToggle(L10n.text("power.drag"), \.power.dragEnabled)
+                if viewModel.config.power.dragEnabled {
+                    Picker(L10n.text("power.move"), selection: storeBinding(\.power.move)) {
+                        ForEach(DragChord.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker(L10n.text("power.resize"), selection: storeBinding(\.power.resize)) {
+                        ForEach(DragChord.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    if viewModel.config.power.move == viewModel.config.power.resize {
+                        Text(L10n.text("power.duplicate")).foregroundStyle(.orange)
+                    }
+                    boolToggle(L10n.text("power.background"), \.power.background)
+                }
+                boolToggle(L10n.text("power.stash"), \.power.stash, hint: L10n.text("power.peek"))
+            }
+            Section(L10n.text("power.profiles")) {
+                boolToggle(L10n.text("power.auto"), \.power.autoRestore)
+                HStack {
+                    TextField(L10n.text("power.name"), text: $profileName)
+                    Button(L10n.text("power.save")) {
+                        let name = profileName
+                        profileName = ""
+                        Task { await controller.save(name: name) }
+                    }
+                }
+                ForEach(controller.profiles) { profile in
+                    HStack {
+                        Text(profile.name).lineLimit(1)
+                        Spacer()
+                        Button(L10n.text("menu.restore")) { Task { await controller.restore(profile) } }
+                            .disabled(profile.signature != DisplayCache.shared.snapshot.signature)
+                        Button(L10n.text("power.delete"), role: .destructive) { controller.delete(profile) }
+                    }
+                }
             }
         }
         .formStyle(.grouped)
@@ -584,15 +628,21 @@ private struct SwitcherSettingsView: View {
         Form {
             Section("Cmd-Tab Plus") {
                 boolToggle(L10n.text("switcher.enable"), \.commandTabPlusEnabled,
-                           hint: L10n.text("switcher.enable.hint"))
+                           hint: L10n.text("power.search"))
+                Picker(L10n.text("power.trigger"), selection: storeBinding(\.power.optionTab)) {
+                    Text("⌘Tab").tag(false)
+                    Text("⌥Tab").tag(true)
+                }
+                boolToggle(L10n.text("power.flat"), \.power.flat)
+                boolToggle(L10n.text("power.vm"), \.power.bypassVM)
             }
             Section(L10n.text("switcher.keyboardShortcuts")) {
-                legendRow("⌘Tab", L10n.text("switcher.open"))
-                legendRow("⌘`", L10n.text("switcher.cycleWindows"))
+                legendRow(viewModel.config.power.optionTab ? "⌥Tab" : "⌘Tab", L10n.text("switcher.open"))
+                legendRow(viewModel.config.power.optionTab ? "⌥`" : "⌘`", L10n.text("switcher.cycleWindows"))
                 legendRow("1 – 9", L10n.text("switcher.jump"))
-                legendRow("W", L10n.text("switcher.closeWindow"))
-                legendRow("Q", L10n.text("switcher.quitApp"))
-                legendRow("H", L10n.text("switcher.hideApp"))
+                legendRow("⌃W", L10n.text("switcher.closeWindow"))
+                legendRow("⌃Q", L10n.text("switcher.quitApp"))
+                legendRow("⌃H", L10n.text("switcher.hideApp"))
             }
 
             Section("Mission Control Pro") {

@@ -89,6 +89,9 @@ public struct TapPolicy: Sendable, Equatable {
     public var dockPreviewEnabled: Bool
     public var flickDockEnabled: Bool
     public var dockLockEnabled: Bool
+    public var moveChord: InputModifiers = []
+    public var resizeChord: InputModifiers = []
+    public var switcherTrigger: InputModifiers = .command
     public var commandTabPlusEnabled: Bool
     /// Number of currently navigable Cmd-Tab windows (0..9) paired with its dedicated navigation epoch
     /// so unrelated policy publications can never satisfy a pending app-switch epoch!
@@ -173,6 +176,9 @@ public struct TapPolicy: Sendable, Equatable {
 
 /// Ordered value intents pushed from the tap thread to MainActor via lock-free SPSC ring.
 public enum TapIntent: Sendable, Equatable {
+    case modifierBegin(ModifierDrag, TimeInterval, UInt64)
+    case modifierEnd(CGPoint, UInt64)
+    case cmdTabSearch(UInt16, UInt64)
     case mouseDown(location: CGPoint, modifiers: InputModifiers, timestamp: TimeInterval, generation: UInt64)
     case mouseUp(location: CGPoint, timestamp: TimeInterval, generation: UInt64, dockPress: DockClickToggle.LeftPress? = nil)
     case middleClick(location: CGPoint, timestamp: TimeInterval, generation: UInt64)
@@ -220,6 +226,7 @@ public struct CoalescedMotion: Sendable, Equatable {
     public var generation: UInt64
     public var location: CGPoint
     public var timestamp: TimeInterval
+    public var modifierStart: TimeInterval?
     public var isDragging: Bool
     public var isSplitDividerDragging: Bool
 
@@ -249,6 +256,7 @@ public enum TapDisposition: Sendable, Equatable {
 public struct TapState: Sendable {
     public var sessionGeneration: UInt64 = 0
     public var lastLocation: CGPoint?
+    public var modifierStart: TimeInterval?
     public var isLeftButtonDown: Bool = false
     public var ownsMissionControlClick: Bool = false
     public var isSplitDividerDragActive: Bool = false
@@ -278,6 +286,7 @@ public struct TapState: Sendable {
         ownedKeyDownCodes = 0
         isTrackFlowActive = false
         trackFlowIsPhaseLess = false
+        modifierStart = nil
         isLeftButtonDown = false
         ownsMissionControlClick = false
         isSplitDividerDragActive = false
@@ -368,6 +377,21 @@ public enum EventRouter {
         state: inout TapState,
         output: inout TapOutput
     ) -> TapDisposition {
+        if let start = state.modifierStart {
+            if sample.kind == .leftMouseDragged {
+                var motion = CoalescedMotion(generation: policy.generation, location: sample.location,
+                                             timestamp: sample.timestamp)
+                motion.modifierStart = start
+                output.emitMotion(motion)
+                return .consume
+            }
+            if sample.kind == .leftMouseUp {
+                state.modifierStart = nil
+                state.isLeftButtonDown = false
+                output.emit(.modifierEnd(sample.location, state.sessionGeneration), terminal: true)
+                return .consume
+            }
+        }
         if state.ownsMissionControlClick {
             if sample.kind == .leftMouseDragged { return .consume }
             if sample.kind == .leftMouseUp {
@@ -400,7 +424,8 @@ public enum EventRouter {
         }
 
         // Watchdog for Cmd-Tab (e.g. if Secure Input dropped a flagsChanged release)
-        if state.isCmdTabActive && (sample.timestamp - state.cmdTabStartedAt) > cmdTabWatchdogSeconds {
+        if state.isCmdTabActive && (!policy.commandTabPlusEnabled ||
+            (sample.timestamp - state.cmdTabStartedAt) > cmdTabWatchdogSeconds) {
             state.isCmdTabActive = false
             state.ownedKeyDownCodes = 0
             output.emit(.cmdTabCancel(generation: state.sessionGeneration), terminal: true)
@@ -428,7 +453,7 @@ public enum EventRouter {
             if let location = state.dockClickPress?.location {
                 state.dockClickPress?.record(location: location, modifiers: sample.modifiers)
             }
-            if state.isCmdTabActive && !sample.modifiers.contains(.command) {
+            if state.isCmdTabActive && !sample.modifiers.contains(policy.switcherTrigger) {
                 state.isCmdTabActive = false
                 state.ownedKeyDownCodes = 0
                 output.emit(.cmdTabCommit(generation: state.sessionGeneration), terminal: true)
@@ -479,6 +504,16 @@ public enum EventRouter {
             return .pass
 
         case .leftMouseDown:
+            state.modifierStart = nil
+            if !policy.isRecordingShortcut, !policy.missionControlActive, !sample.modifiers.isEmpty,
+               sample.modifiers == policy.moveChord || sample.modifiers == policy.resizeChord,
+               output.emit(.modifierBegin(ModifierDrag(start: sample.location, resize: sample.modifiers == policy.resizeChord),
+                                          sample.timestamp, state.sessionGeneration)) {
+                state.modifierStart = sample.timestamp
+                state.isLeftButtonDown = true
+                state.dockClickPress = nil
+                return .consume
+            }
             state.lastLocation = sample.location
             state.isLeftButtonDown = true
             state.dockClickPress = nil
@@ -601,9 +636,7 @@ public enum EventRouter {
 
         // 1. Cmd-Tab Plus trigger or active navigation
         if policy.commandTabPlusEnabled {
-            let cmdOnly = sample.modifiers.contains(.command)
-                && !sample.modifiers.contains(.control)
-                && !sample.modifiers.contains(.option)
+            let cmdOnly = sample.modifiers.subtracting(.shift) == policy.switcherTrigger
 
             if !state.isCmdTabActive {
                 if cmdOnly && (sample.keyCode == kVK_Tab || sample.keyCode == kVK_Grave) {
@@ -664,6 +697,12 @@ public enum EventRouter {
                         state.isCmdTabActive = false
                         output.emit(.cmdTabNumber(num, generation: state.sessionGeneration), terminal: true)
                     }
+                    return .consume
+                }
+                // Control reserves W/Q/H for actions. Bare letters always search.
+                if !sample.modifiers.contains(.control), sample.keyCode <= 0x33 {
+                    state.markKeyOwned(sample.keyCode)
+                    output.emit(.cmdTabSearch(sample.keyCode, state.sessionGeneration))
                     return .consume
                 }
                 if !sample.isAutoRepeat {

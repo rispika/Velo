@@ -50,6 +50,31 @@ Velo 在同一个原生 macOS 进程内提供分屏、TrackFlow 手势、程序�
 - 自定义全局快捷键录制器（含冲突检测）、全局或按模块排除应用（TrackFlow、分屏、Cmd-Tab Plus、程序坞），以及一键 JSON 配置导入/导出。
 - 本地实时诊断：tap 回调延迟直方图、tap 禁用计数、缩略图缓存命中/未命中率与 RSS 内存采样（仅本机展示，不上传）。
 
+## 高级操作与自动化
+
+在「分屏与悬浮岛」中开启任意位置拖动。默认按住 ⌃⌥ 移动，按住 ⌃⌥⇧ 从最近的边角缩放，可更换组合键、限制后台窗口操作，并选择标准、超宽屏或全部布局。在快捷键设置中可为 70/30、30/70 和 25/50/25 居中平铺分配按键。
+
+同一页面支持命名、保存、恢复和删除显示器快照。菜单栏可快速保存以时间命名的快照。可见窗口标题和位置仅保存在本机，不随配置导出。按显示器 UUID 集合匹配拓扑，再按窗口标识或应用与标题匹配窗口。启用自动恢复后，显示器变化或唤醒稳定 1.3 秒后恢复最近匹配的快照。
+
+开启边缘收纳后，用 ⌃⌘⇧ 加 ←、→、↓ 将窗口移至外缘。点击 24 点露出条或按 ⌃⌘⇧↑ 呼出，收纳列表清空后再次按键可收回上一个窗口。退出、关闭功能或显示器变化时会尝试还原。部分应用可能拒绝辅助功能操作。
+
+切换器可改用 ⌥Tab 或扁平全窗口列表。输入字母搜索，退格删除，← → 切换，↑ ↓ 翻页。按住触发键时额外按 ⌃W、⌃Q、⌃H 分别关闭窗口、退出或隐藏应用。虚拟机和远程桌面默认透传。
+
+安装 Velo 后可通过以下命令异步触发操作，参数区分大小写。仅打开可信链接，链接可移动窗口或在本机保存快照。
+
+```sh
+open -g 'velo://layout/left70'
+open -g 'velo://tile/wide'
+open -g 'velo://snapshot/save'
+open -g 'velo://snapshot/restore'
+open -g 'velo://stash/left'
+Packaging/velo stash peek
+Packaging/velo tile right70
+Packaging/velo layout centerHalf
+```
+
+布局名称见 SnapLayout.swift 的 LayoutID。平铺支持 twoColumns、threeColumns、quadGrid、masterAndStack、wide、left70 和 right70。收纳支持 left、right、bottom 和 peek。
+
 ## 系统要求
 
 - macOS 14.0（Sonoma）或更高版本

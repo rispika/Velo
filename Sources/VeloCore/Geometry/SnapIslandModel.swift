@@ -1,9 +1,13 @@
 import CoreGraphics
 
+public enum IslandPreset: String, Codable, CaseIterable, Sendable {
+    case standard, wide, combined
+}
+
 /// Geometry and hit-testing in panel-local points, with the origin at the top left.
 public struct SnapIslandModel: Sendable {
     public enum Category: CaseIterable, Sendable {
-        case halvesHorizontal, quarters, halvesVertical, maximize, thirds
+        case halvesHorizontal, quarters, halvesVertical, maximize, thirds, wide, left70, right70
 
         fileprivate var layouts: [LayoutID] {
             switch self {
@@ -11,6 +15,9 @@ public struct SnapIslandModel: Sendable {
             case .quarters: [.topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter]
             case .halvesVertical: [.topHalf, .bottomHalf]
             case .maximize: [.maximize]
+            case .wide: [.firstFourth, .centerHalf, .lastFourth]
+            case .left70: [.left70, .right30]
+            case .right70: [.left30, .right70]
             case .thirds: [.firstThird, .centerThird, .lastThird]
             }
         }
@@ -41,7 +48,7 @@ public struct SnapIslandModel: Sendable {
     public let bounds: CGRect
     public let cards: [Card]
 
-    public init() {
+    public init(preset: IslandPreset = .standard) {
         let horizontalPadding: CGFloat = 14
         let verticalPadding: CGFloat = 12
         let cardWidth: CGFloat = 112
@@ -51,7 +58,11 @@ public struct SnapIslandModel: Sendable {
         let seam: CGFloat = 4
         let outerRadius: CGFloat = 6
         let seamRadius: CGFloat = 2.5
-        let categories = Category.allCases
+        let categories: [Category] = switch preset {
+        case .standard: [.halvesHorizontal, .quarters, .halvesVertical, .maximize, .thirds]
+        case .wide: [.thirds, .wide, .left70, .right70, .maximize]
+        case .combined: Category.allCases
+        }
 
         bounds = CGRect(
             x: 0, y: 0,

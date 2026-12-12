@@ -52,6 +52,31 @@ The Release microbenchmark checks a **mean below 5 µs** across 100,000 events. 
 
 The Quick Snap menu and shortcut recorder include quarter columns, three-quarter spans, sixths, ninths, and 10-point move and resize actions. Smart Tiling can place a main window next to two stacked windows. New actions start unbound. Reopen Velo.app to reach settings after hiding its menu bar icon.
 
+## Power features and automation
+
+In **Snapping & Island**, enable drag anywhere (⌃⌥ to move, ⌃⌥⇧ to resize from the nearest corner), choose whether to include background windows, and select a standard, ultrawide or combined island. Assign shortcuts for 70/30, 30/70 and centered 25/50/25 tiling in **Layouts & Shortcuts**.
+
+Save a named snapshot there in Snapping & Island or use the menu bar for a timestamped snapshot. Velo stores visible window titles and frames locally, outside exported preferences. Restore matches the connected display UUIDs, then window identity or app and title. Automatic restore uses the newest match 1.3 seconds after display changes or wake.
+
+Enable Stash to use ⌃⌘⇧ plus ←, → or ↓ at an outer edge. Click the 24-point strip or press ⌃⌘⇧↑ to peek. Press again to tuck the last window when the stack is empty. Velo attempts recovery on quit, disabling Stash and screen changes. Apps can refuse Accessibility moves.
+
+Cmd-Tab Plus can use ⌥Tab and a paged all-window list. Type letters to search, use Delete to edit, ←/→ to navigate and ↑/↓ to page. Hold Control in addition to the trigger for W (close), Q (quit) or H (hide). VM and remote desktop passthrough is enabled by default.
+
+With Velo installed, use macOS open or the included script. Arguments are case-sensitive. The script dispatches asynchronously.
+
+```sh
+open -g 'velo://layout/left70'
+open -g 'velo://tile/wide'
+open -g 'velo://snapshot/save'
+open -g 'velo://snapshot/restore'
+open -g 'velo://stash/right'
+Packaging/velo stash peek
+Packaging/velo layout centerHalf
+Packaging/velo tile right70
+```
+
+Layout IDs follow LayoutID in SnapLayout.swift. Tile presets include twoColumns, threeColumns, quadGrid, masterAndStack, wide, left70 and right70. Stash accepts left, right, bottom and peek. Only open trusted action links, since they can rearrange windows or save a local snapshot.
+
 ## Requirements
 
 - macOS 14.0 (Sonoma) or later

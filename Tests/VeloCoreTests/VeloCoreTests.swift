@@ -965,7 +965,7 @@ extension VeloCoreTests {
 
     func testExtendedActionsAndPresets() {
         let ids = ShortcutActionID.extendedGroups.flatMap(\.ids)
-        XCTAssertEqual(Set(ids).count, 33)
+        XCTAssertEqual(Set(ids).count, 38)
         for action in ids {
             XCTAssertNotNil(action.snapAction(cycle: true))
             if let layout = LayoutID(rawValue: action.rawValue) {

@@ -58,6 +58,9 @@ targets:
     info:
       path: Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: com.velo.app.actions
+            CFBundleURLSchemes: [velo]
         CFBundleName: Velo
         CFBundleDisplayName: Velo
         CFBundleIdentifier: com.velo.app

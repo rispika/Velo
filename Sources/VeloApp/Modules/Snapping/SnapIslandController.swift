@@ -128,7 +128,8 @@ private final class SnapIslandCardsView: NSView {
 public final class SnapIslandController {
     public static let shared = SnapIslandController()
 
-    private let model = SnapIslandModel()
+    private var preset = IslandPreset.standard
+    private var model = SnapIslandModel()
     private var panel: NSPanel?
     private var cardsView: SnapIslandCardsView?
     private var hoveredLayout: LayoutID?
@@ -154,6 +155,14 @@ public final class SnapIslandController {
     private init() {}
 
     public func show(on display: DisplayInfo) {
+        let requested = SettingsStore.shared.config.power.island
+        if requested != preset {
+            hide()
+            panel = nil
+            cardsView = nil
+            preset = requested
+            model = SnapIslandModel(preset: requested)
+        }
         if panel?.isVisible == true, activeDisplayID == display.id { return }
 
         let work = display.workArea

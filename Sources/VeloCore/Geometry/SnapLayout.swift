@@ -69,6 +69,7 @@ public struct NormalizedRect: Sendable, Hashable, Codable {
 
 /// Built-in snap layouts and extended presets. Raw values are stable for persistence.
 public enum LayoutID: String, CaseIterable, Sendable, Codable, Identifiable {
+    case left70, right30, left30, right70
     // Core halves & maximize
     case leftHalf, rightHalf, topHalf, bottomHalf, centerHalf
     case maximize, almostMaximize, maximizeHeight, center
@@ -101,12 +102,16 @@ public enum LayoutID: String, CaseIterable, Sendable, Codable, Identifiable {
 
     public var normalizedRect: NormalizedRect {
         switch self {
+        case .left70: return .gridSpan(columns: 10, rows: 1, colRange: 0...6, rowRange: 0...0)
+        case .right30: return .gridSpan(columns: 10, rows: 1, colRange: 7...9, rowRange: 0...0)
+        case .left30: return .gridSpan(columns: 10, rows: 1, colRange: 0...2, rowRange: 0...0)
+        case .right70: return .gridSpan(columns: 10, rows: 1, colRange: 3...9, rowRange: 0...0)
         // Halves & maximize
         case .leftHalf:              return NormalizedRect(x: 0, y: 0, w: 0.5, h: 1)
         case .rightHalf:             return NormalizedRect(x: 0.5, y: 0, w: 0.5, h: 1)
         case .topHalf:               return NormalizedRect(x: 0, y: 0, w: 1, h: 0.5)
         case .bottomHalf:            return NormalizedRect(x: 0, y: 0.5, w: 1, h: 0.5)
-        case .centerHalf:            return NormalizedRect(x: 0.25, y: 0, w: 0.5, h: 1)
+        case .centerHalf:            return .gridSpan(columns: 4, rows: 1, colRange: 1...2, rowRange: 0...0)
         case .maximize:              return NormalizedRect(x: 0, y: 0, w: 1, h: 1)
         case .almostMaximize:        return NormalizedRect(x: 0.05, y: 0.05, w: 0.9, h: 0.9)
         case .maximizeHeight:        return NormalizedRect(x: 0, y: 0, w: 1, h: 1) // Special width-preserving in planner
@@ -184,6 +189,7 @@ public enum LayoutID: String, CaseIterable, Sendable, Codable, Identifiable {
 
     public var displayName: String {
         switch self {
+        case .left70, .right30, .left30, .right70: return L10n.text("layout." + rawValue)
         case .leftHalf: return L10n.text("layout.leftHalf")
         case .rightHalf: return L10n.text("layout.rightHalf")
         case .topHalf: return L10n.text("layout.topHalf")
@@ -244,6 +250,7 @@ public enum LayoutID: String, CaseIterable, Sendable, Codable, Identifiable {
 
 /// Multi-window auto-tile presets (+20% power feature).
 public enum AutoTilePreset: String, CaseIterable, Sendable, Codable, Identifiable {
+    case wide, left70, right70
     case twoColumns
     case threeColumns
     case masterAndStack
@@ -253,6 +260,9 @@ public enum AutoTilePreset: String, CaseIterable, Sendable, Codable, Identifiabl
 
     public var slots: [NormalizedRect] {
         switch self {
+        case .wide: return [LayoutID.centerHalf, .firstFourth, .lastFourth].map(\.normalizedRect)
+        case .left70: return [LayoutID.left70, .right30].map(\.normalizedRect)
+        case .right70: return [LayoutID.left30, .right70].map(\.normalizedRect)
         case .twoColumns:
             return [LayoutID.leftHalf.normalizedRect, LayoutID.rightHalf.normalizedRect]
         case .threeColumns:

@@ -46,6 +46,7 @@ public final class HotKeyCenter {
         var failed: [ShortcutActionID] = []
         for (raw, binding) in config.shortcuts {
             guard let action = ShortcutActionID(rawValue: raw) else { continue }
+            if !config.power.stash, [.stashLeft, .stashRight, .stashBottom, .peek].contains(action) { continue }
             if !dispatcherInstalled || !register(action: action, binding: binding) {
                 failed.append(action)
             }

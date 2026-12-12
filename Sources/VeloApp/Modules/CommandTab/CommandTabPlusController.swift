@@ -37,6 +37,14 @@ public final class CommandTabPlusController {
 
     // MARK: - Window data for the selected app
 
+    private var flat = false
+    private var loadingFlat = false
+    private var pendingCommit = false
+    private var query = ""
+    private var allWindows: [WindowDescriptor] = []
+    private var appNames: [pid_t: String] = [:]
+    private var pageSize = 5
+    private var pageStart: Int { flat && !loadingFlat ? selectedWindowIndex / pageSize * pageSize : 0 }
     private var windows: [WindowDescriptor] = []
     private var windowsPID: pid_t = 0
     private var windowLoadGen: UInt64 = 0
@@ -87,6 +95,16 @@ public final class CommandTabPlusController {
             guard generation == sessionGeneration else { return }
             currentNavEpoch = navEpoch
             arrow(direction)
+        case .cmdTabSearch(let key, let generation):
+            guard generation == sessionGeneration else { return }
+            if key == 0x33 {
+                if !query.isEmpty { query.removeLast() }
+            } else {
+                let character = key == 0x31 ? " " : ShortcutBinding.keyLabel(for: UInt32(key))
+                if character.count == 1 && query.count < 80 { query += character.lowercased() }
+            }
+            if !flat { loadFlat(seed: 0) }
+            else { filterFlat(seed: 0) }
         case .cmdTabNumber(let num, let generation):
             guard generation == sessionGeneration else { return }
             number(num)
@@ -144,6 +162,12 @@ public final class CommandTabPlusController {
     private func noteTerminated(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
         mruPIDs.removeAll { $0 == pid }
+        if flat {
+            appNames.removeValue(forKey: pid)
+            allWindows.removeAll { $0.owner.pid == pid }
+            filterFlat(seed: selectedWindowIndex)
+            return
+        }
         if windowsPID == pid {
             windows.removeAll(keepingCapacity: true)
             windowsPID = 0
@@ -183,7 +207,7 @@ public final class CommandTabPlusController {
     }
 
     /// Only the first 9 window cards are rendered, so navigation/dispatch must never exceed them.
-    private var navigableWindowCount: Int { min(windows.count, 9) }
+    private var navigableWindowCount: Int { flat ? windows.count : min(windows.count, 9) }
 
     /// Keep `selectedWindowIndex` inside the rendered range, refresh `selectedWindowID`,
     /// and publish the navigable window count to `EventRouter` so invalid number keys keep tap ownership.
@@ -196,7 +220,8 @@ public final class CommandTabPlusController {
             selectedWindowIndex = min(selectedWindowIndex, count - 1)
             selectedWindowID = windows[selectedWindowIndex].id
         }
-        AppCoordinator.shared.setCmdTabWindowCount(isActive ? count : 0, navEpoch: isActive ? currentNavEpoch : 0)
+        let rendered = flat ? min(pageSize, count - pageStart) : count
+        AppCoordinator.shared.setCmdTabWindowCount(isActive ? rendered : 0, navEpoch: isActive ? currentNavEpoch : 0)
     }
 
     /// Select the app at `index`, immediately dropping stale window cards/data for the previous app.
@@ -250,6 +275,7 @@ public final class CommandTabPlusController {
     // MARK: - Session lifecycle
 
     private func beginSession(generation: UInt64, reverse: Bool, sameApp: Bool) {
+        if isActive { dismiss() }
         rebuildMRU()
         sessionGeneration = generation
         let count = apps().count
@@ -279,8 +305,12 @@ public final class CommandTabPlusController {
         windowLoadGen &+= 1
         AppCoordinator.shared.setCmdTabWindowCount(0, navEpoch: 0)
         showPanel()
-        rebuildContent()
-        ensureWindowsLoaded()
+        if SettingsStore.shared.config.power.flat && !sameApp {
+            loadFlat(seed: reverse ? -1 : 1)
+        } else {
+            rebuildContent()
+            ensureWindowsLoaded()
+        }
     }
 
     private func indexOfFrontmostApp() -> Int? {
@@ -288,7 +318,70 @@ public final class CommandTabPlusController {
         return apps().firstIndex { $0.processIdentifier == front }
     }
 
+    private func loadFlat(seed: Int) {
+        flat = true
+        loadingFlat = true
+        allWindows = []
+        AppCoordinator.shared.setCmdTabWindowCount(0, navEpoch: 0)
+        selectedWindowIndex = seed
+        focusRow = .windows
+        windows = []
+        windowsPID = 0
+        windowLoadGen &+= 1
+        let generation = windowLoadGen
+        let snapshot = DisplayCache.shared.snapshot
+        let point = ScreenGeometry.appKitToQuartz(NSEvent.mouseLocation, appKitFlipY: snapshot.appKitFlipY)
+        let width = snapshot.display(containing: point)?.workArea.width ?? 1024
+        pageSize = max(1, min(9, Int((width - 100) / 178)))
+        let list = apps()
+        let pids = list.map(\.processIdentifier)
+        appNames = Dictionary(uniqueKeysWithValues: list.map { ($0.processIdentifier, $0.localizedName ?? "") })
+        rebuildContent()
+        Task {
+            let results = await withTaskGroup(of: (Int, [WindowDescriptor]).self) { group in
+                for (index, pid) in pids.enumerated() {
+                    group.addTask {
+                        let wins = await AXExecutor.shared.runForApp(pid: pid) { () -> [WindowDescriptor] in
+                            guard let app = NSRunningApplication(processIdentifier: pid) else { return [] }
+                            return AXExecutor.shared.windows(for: app, displays: snapshot, standardOnly: true)
+                        }
+                        return (index, wins)
+                    }
+                }
+                var ordered = Array(repeating: [WindowDescriptor](), count: pids.count)
+                for await (index, wins) in group { ordered[index] = wins }
+                return ordered.flatMap { $0 }
+            }
+            guard generation == windowLoadGen, isActive else { return }
+            loadingFlat = false
+            allWindows = results.filter { appNames[$0.owner.pid] != nil }
+            filterFlat(seed: selectedWindowIndex)
+            if pendingCommit { commit() }
+        }
+    }
+
+    private func filterFlat(seed: Int) {
+        windows = allWindows.filter {
+            Switcher.matches(query, app: appNames[$0.owner.pid] ?? $0.owner.bundleID, title: $0.title)
+        }
+        selectedWindowIndex = seed
+        if !loadingFlat {
+            let count = max(1, windows.count)
+            selectedWindowIndex = ((seed % count) + count) % count
+            selectedPID = windows.isEmpty ? nil : windows[selectedWindowIndex].owner.pid
+            windowsPID = selectedPID ?? 0
+            syncWindowSelection()
+        }
+        rebuildContent()
+    }
+
     private func dismiss() {
+        flat = false
+        loadingFlat = false
+        pendingCommit = false
+        query = ""
+        allWindows = []
+        appNames = [:]
         sessionGeneration = nil
         AppCoordinator.shared.setCmdTabWindowCount(0, navEpoch: 0)
         panel?.orderOut(nil)
@@ -309,6 +402,10 @@ public final class CommandTabPlusController {
     // MARK: - Navigation
 
     private func step(reverse: Bool, sameApp: Bool) {
+        if flat {
+            filterFlat(seed: selectedWindowIndex + (reverse ? -1 : 1))
+            return
+        }
         if sameApp {
             focusRow = .windows
             guard navigableWindowCount > 0 else { ensureWindowsLoaded(); updateSelection(); return }
@@ -324,6 +421,11 @@ public final class CommandTabPlusController {
     }
 
     private func arrow(_ direction: CardinalDirection) {
+        if flat {
+            let distance = direction == .up || direction == .down ? pageSize : 1
+            filterFlat(seed: selectedWindowIndex + (direction == .left || direction == .up ? -distance : distance))
+            return
+        }
         switch direction {
         case .left, .right:
             let delta = direction == .left ? -1 : 1
@@ -354,7 +456,8 @@ public final class CommandTabPlusController {
 
     private func number(_ num: Int) {
         guard num >= 1, num <= navigableWindowCount else { return }
-        selectedWindowIndex = num - 1
+        selectedWindowIndex = pageStart + num - 1
+        if flat { commit(); return }
         focusRow = .windows
         syncWindowSelection()
         commitWindowAt(selectedWindowIndex)
@@ -378,7 +481,8 @@ public final class CommandTabPlusController {
                       self.selectedPID == pid,
                       self.windows.contains(where: { $0.id == win.id }) else { return }
                 _ = await WindowEngine.shared.executeCommand(.close(win.id))
-                await self.reloadWindowsForCurrentApp()
+                if self.flat && self.sessionGeneration == session { self.loadFlat(seed: self.selectedWindowIndex) }
+                else if self.sessionGeneration == session { await self.reloadWindowsForCurrentApp() }
             }
         case .quitApp:
             // Do NOT remove the PID optimistically: `didTerminateApplicationNotification`
@@ -396,6 +500,15 @@ public final class CommandTabPlusController {
     }
 
     private func commit() {
+        if flat {
+            if loadingFlat { pendingCommit = true; return }
+            guard windows.indices.contains(selectedWindowIndex) else { dismiss(); return }
+            let win = windows[selectedWindowIndex]
+            dismiss()
+            NSRunningApplication(processIdentifier: win.owner.pid)?.unhide()
+            Task { await WindowEngine.shared.executeCommand(.focus(win.id)) }
+            return
+        }
         guard let app = currentApp() else { dismiss(); return }
         let pid = app.processIdentifier
         // Snapshot the target BEFORE dismissing so releasing ⌘ always commits,
@@ -551,7 +664,13 @@ public final class CommandTabPlusController {
         hint.alignment = .center
         hint.translatesAutoresizingMaskIntoConstraints = false
 
-        let vstack = NSStackView(views: [appStack, sep, winStack, hint])
+        if flat {
+            let end = min(pageStart + pageSize, windows.count)
+            let range = windows.isEmpty ? "0" : "\(pageStart + 1)–\(end)"
+            hint.stringValue = "  \(query)   \(range) / \(windows.count)   ·   ← →   ↑ ↓   ·   ⏎   Esc"
+            hint.lineBreakMode = .byTruncatingMiddle
+        }
+        let vstack = NSStackView(views: flat ? [winStack, hint] : [appStack, sep, winStack, hint])
         vstack.orientation = .vertical
         vstack.alignment = .leading
         vstack.translatesAutoresizingMaskIntoConstraints = false
@@ -564,7 +683,7 @@ public final class CommandTabPlusController {
             vstack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
 
-        appRow = appStack
+        appRow = flat ? nil : appStack
         rootStack = vstack
         rebuildAppRow()
         rebuildWindowRow()
@@ -589,9 +708,9 @@ public final class CommandTabPlusController {
         for v in windowRow.arrangedSubviews { windowRow.removeArrangedSubview(v); v.removeFromSuperview() }
         windowCards.removeAll()
 
-        let list = Array(windows.prefix(9))
+        let list = Array(windows.dropFirst(max(0, pageStart)).prefix(flat ? pageSize : 9))
         if list.isEmpty {
-            let label = NSTextField(labelWithString: windowsPID == 0 ? L10n.text("switcher.loadingWindows") : L10n.text("switcher.noWindows"))
+            let label = NSTextField(labelWithString: (flat ? loadingFlat : windowsPID == 0) ? L10n.text("switcher.loadingWindows") : L10n.text("switcher.noWindows"))
             label.textColor = .secondaryLabelColor
             label.font = .systemFont(ofSize: 12)
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -717,7 +836,8 @@ public final class CommandTabPlusController {
         badge.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(badge)
 
-        let title = NSTextField(labelWithString: win.title?.isEmpty == false ? win.title! : win.owner.bundleID)
+        let caption = win.title?.isEmpty == false ? win.title! : win.owner.bundleID
+        let title = NSTextField(labelWithString: flat ? (appNames[win.owner.pid] ?? "") + " · " + caption : caption)
         title.font = .systemFont(ofSize: 10, weight: .medium)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
@@ -740,10 +860,11 @@ public final class CommandTabPlusController {
         let wid = win.id
         card.onClick = { [weak self] in
             guard let self,
-                  self.selectedPID == pid,
+                  self.flat || self.selectedPID == pid,
                   let idx = self.windows.firstIndex(where: { $0.id == wid }),
                   idx < self.navigableWindowCount else { return }
             self.selectedWindowIndex = idx
+            if self.flat { self.commit(); return }
             self.focusRow = .windows
             self.syncWindowSelection()
             self.commitWindowAt(idx)

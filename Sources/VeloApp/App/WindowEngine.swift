@@ -48,6 +48,12 @@ public final class WindowEngine {
         )
     }
 
+    func recordDrag(_ id: WindowID, from before: CGRect, to after: CGRect) {
+        _ = history.popRestoreFrame(for: id)
+        history.recordVerifiedSnap(windowID: id, previousFrame: before, appliedFrame: after,
+                                   isMaximize: false, now: ProcessInfo.processInfo.systemUptime)
+    }
+
     public func beginDividerResize(_ plan: PlacementPlan, windows: [WindowDescriptor]) {
         history.beginDividerResize(plan, windows: windows)
     }
@@ -219,6 +225,10 @@ public final class WindowEngine {
                 return
             }
             switch action {
+            case .stashLeft: await PowerController.shared.run(.stash(.left))
+            case .stashRight: await PowerController.shared.run(.stash(.right))
+            case .stashBottom: await PowerController.shared.run(.stash(.bottom))
+            case .peek: await PowerController.shared.run(.peek)
             case .hideAllWindows:    _ = toggleHideAll()
             case .hideOtherWindows:
                 if let front = NSWorkspace.shared.frontmostApplication {

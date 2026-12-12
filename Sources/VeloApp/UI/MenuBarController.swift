@@ -70,7 +70,24 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         add(to: tileMenu, L10n.text("menu.tileThree"))  { WindowEngine.shared.executeShortcut(.autoTileThree) }
         add(to: tileMenu, L10n.text("menu.tileQuad")) { WindowEngine.shared.executeShortcut(.autoTileQuad) }
         add(to: tileMenu, ShortcutActionID.autoTileMaster.displayName) { WindowEngine.shared.executeShortcut(.autoTileMaster) }
+        for action in [ShortcutActionID.tileWide, .tileLeft70, .tileRight70] {
+            add(to: tileMenu, action.displayName) { WindowEngine.shared.executeShortcut(action) }
+        }
         menu.addItem(submenuItem(L10n.text("menu.smartTile"), menu: tileMenu))
+
+        let profiles = NSMenu()
+        add(to: profiles, L10n.text("power.save")) { Task { await PowerController.shared.save(name: "") } }
+        for profile in PowerController.shared.profiles where profile.signature == DisplayCache.shared.snapshot.signature {
+            add(to: profiles, profile.name) { Task { await PowerController.shared.restore(profile) } }
+        }
+        menu.addItem(submenuItem(L10n.text("power.profiles"), menu: profiles))
+        if cfg.power.stash {
+            let stash = NSMenu()
+            for action in [ShortcutActionID.stashLeft, .stashRight, .stashBottom, .peek] {
+                add(to: stash, action.displayName) { WindowEngine.shared.executeShortcut(action) }
+            }
+            menu.addItem(submenuItem(L10n.text("power.stash"), menu: stash))
+        }
 
         // MARK: Quick Actions
         add(to: menu, L10n.text("shortcut.hideAllWindows")) { WindowEngine.shared.executeShortcut(.hideAllWindows) }

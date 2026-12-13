@@ -52,8 +52,12 @@ final class WaveThreeTests: XCTestCase {
                 windows: pair, displays: displays, gap: 8, minPaneSize: 400))
         }
         let center = CGPoint(x: 400, y: 400)
-        let quad = (0..<4).map { i in
-            window(UInt32(i + 1), CGRect(x: (i % 2) * 400, y: (i / 2) * 400, width: 400, height: 400))
+        let side: CGFloat = 400
+        let quad: [WindowDescriptor] = (0..<4).map { (i: Int) -> WindowDescriptor in
+            let x = CGFloat(i % 2) * side
+            let y = CGFloat(i / 2) * side
+            let frame = CGRect(x: x, y: y, width: side, height: side)
+            return window(UInt32(i + 1), frame)
         }
         let cross = TileSeam(id: "q", displayID: 1, kind: .intersection(center: center),
                              leftOrTopWindows: [], rightOrBottomWindows: [], quadWindows: quad.map(\.id))

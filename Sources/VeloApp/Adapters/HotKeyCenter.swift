@@ -44,10 +44,10 @@ public final class HotKeyCenter {
             installDispatcher()
         }
         var failed: [ShortcutActionID] = []
-        for (raw, binding) in config.shortcuts {
-            guard let action = ShortcutActionID(rawValue: raw) else { continue }
-            if !config.power.stash, [.stashLeft, .stashRight, .stashBottom, .peek].contains(action) { continue }
-            if !dispatcherInstalled || !register(action: action, binding: binding) {
+        var seen = Set<ShortcutBinding>()
+        for action in ShortcutActionID.allCases where config.shortcutEnabled(action) {
+            guard let binding = config.shortcuts[action.rawValue] else { continue }
+            if !seen.insert(binding).inserted || !dispatcherInstalled || !register(action: action, binding: binding) {
                 failed.append(action)
             }
         }

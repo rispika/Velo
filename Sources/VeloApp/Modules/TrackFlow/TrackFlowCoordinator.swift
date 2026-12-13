@@ -30,6 +30,7 @@ public final class TrackFlowCoordinator {
 
     // Active session state.
     private var gestureWindow: WindowDescriptor?
+    private var escapeEpoch: UInt64 = 0
     private var gestureGeneration: UInt64 = 0
     private var sessionAnchor: CGPoint = .zero
 
@@ -170,7 +171,8 @@ public final class TrackFlowCoordinator {
 
     // MARK: - Session lifecycle
 
-    private var isSessionActive: Bool {
+    private(set) var isSessionActive = false
+    private var fsmActive: Bool {
         switch fsm.phase {
         case .active: return true
         default: return false
@@ -226,6 +228,11 @@ public final class TrackFlowCoordinator {
     // MARK: - Effects → HUD / engine
 
     private func apply(_ effects: [TrackFlowEffect]) {
+        if isSessionActive != fsmActive {
+            isSessionActive = fsmActive
+            if isSessionActive { escapeEpoch = EventHub.shared.trackFlowEscapeEpoch }
+            AppCoordinator.shared.publishTapPolicy()
+        }
         for effect in effects {
             switch effect {
             case .showHUD(let tier, let selection):
@@ -285,11 +292,13 @@ public final class TrackFlowCoordinator {
         guard selection != .none else { return }
         let capturedTarget = gestureWindow ?? eligibleWindow
         let capturedSlots = cachedVacantSlots
+        let initialEscapeEpoch = escapeEpoch
         Task { @MainActor in
             let engine = WindowEngine.shared
             var target = capturedTarget
             if target == nil { target = await self.resolveFocusedWindow() }
-            guard !SettingsStore.shared.isExcluded(bundleID: target?.owner.bundleID, in: .trackFlow) else { return }
+            guard initialEscapeEpoch == EventHub.shared.trackFlowEscapeEpoch,
+                  !SettingsStore.shared.isExcluded(bundleID: target?.owner.bundleID, in: .trackFlow) else { return }
             let cycle = SettingsStore.shared.config.subsequentCycleEnabled
             switch selection {
             case .none:

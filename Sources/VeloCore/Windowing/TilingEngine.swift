@@ -130,29 +130,28 @@ public struct TileSeam: Sendable, Equatable, Identifiable {
     public let displayID: CGDirectDisplayID
     public let kind: SeamKind
 
-    /// Clip the local grip to the actual gap. Flush windows share a two-point seam.
     public func handleRect(anchor: CGPoint, windows: [WindowDescriptor]) -> CGRect {
-        let vertical: Bool
-        let length: CGFloat
-        switch kind {
-        case .vertical: vertical = true; length = 84
-        case .horizontal: vertical = false; length = 84
-        case .intersection: vertical = true; length = 34
+        var gap: CGFloat = 0
+        if case .intersection = kind, quadWindows.count == 4,
+           let left = windows.first(where: { $0.id == quadWindows[0] })?.frame,
+           let right = windows.first(where: { $0.id == quadWindows[1] })?.frame {
+            gap = right.minX - left.maxX
         }
-        let axis = vertical ? anchor.x : anchor.y
-        let low = windows.filter { leftOrTopWindows.contains($0.id) }.compactMap {
-            vertical ? $0.frame?.maxX : $0.frame?.maxY
-        }.max() ?? axis
-        let high = windows.filter { rightOrBottomWindows.contains($0.id) }.compactMap {
-            vertical ? $0.frame?.minX : $0.frame?.minY
-        }.min() ?? axis
-        let start = high > low ? max(low, axis - 5) : axis - 1
-        let end = high > low ? min(high, axis + 5) : axis + 1
-        let width = max(0, end - start)
-        return vertical
-            ? CGRect(x: start, y: anchor.y - length / 2, width: width, height: length)
-            : CGRect(x: anchor.x - length / 2, y: start, width: length, height: width)
+        return handleRect(anchor: anchor, gap: gap)
     }
+
+    public func handleRect(anchor: CGPoint, gap: CGFloat) -> CGRect {
+        switch kind {
+        case .vertical:
+            return CGRect(x: anchor.x - 5, y: anchor.y - 42, width: 10, height: 84)
+        case .horizontal:
+            return CGRect(x: anchor.x - 42, y: anchor.y - 5, width: 84, height: 10)
+        case .intersection(let center):
+            let r = max(6, min(14, gap * 0.5 + 5))
+            return CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
+        }
+    }
+
     public let leftOrTopWindows: [WindowID]
     public let rightOrBottomWindows: [WindowID]
     /// For 4-window intersection: topLeft, topRight, bottomLeft, bottomRight.
@@ -651,19 +650,36 @@ public enum SnapPlanner {
         let halfGap = max(0, gap) * 0.5
         var placements: [WindowPlacement] = []
 
+        func constrained(_ value: CGFloat, before: [WindowID], after: [WindowID], x: Bool) -> CGFloat? {
+            var lower = (x ? work.minX : work.minY) + minPaneSize
+            var upper = (x ? work.maxX : work.maxY) - minPaneSize
+            for id in before {
+                guard let f = byID[id]?.frame else { return nil }
+                lower = max(lower, (x ? f.minX : f.minY) + minPaneSize + halfGap)
+            }
+            for id in after {
+                guard let f = byID[id]?.frame else { return nil }
+                upper = min(upper, (x ? f.maxX : f.maxY) - minPaneSize - halfGap)
+            }
+            guard lower <= upper else { return nil }
+            // Round the leading edge, then clamp to preserve fractional outer edges.
+            return ScreenGeometry.clamp((value - halfGap).rounded() + halfGap, min: lower, max: upper)
+        }
+
         switch seam.kind {
         case .vertical(let seamX, _):
-            let newX = ScreenGeometry.clamp(seamX + delta.dx, min: work.minX + minPaneSize, max: work.maxX - minPaneSize)
+            guard let newX = constrained(seamX + delta.dx, before: seam.leftOrTopWindows,
+                                         after: seam.rightOrBottomWindows, x: true) else { return nil }
             for id in seam.leftOrTopWindows {
                 guard var f = byID[id]?.frame else { continue }
-                let rightEdge = (newX - halfGap).rounded()
+                let rightEdge = newX - halfGap
                 let newW = max(minPaneSize, rightEdge - f.minX)
                 f.size.width = newW
                 placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id))
             }
             for id in seam.rightOrBottomWindows {
                 guard var f = byID[id]?.frame else { continue }
-                let leftEdge = (newX + halfGap).rounded()
+                let leftEdge = newX + halfGap
                 let newW = max(minPaneSize, f.maxX - leftEdge)
                 f.origin.x = leftEdge
                 f.size.width = newW
@@ -671,16 +687,17 @@ public enum SnapPlanner {
             }
 
         case .horizontal(let seamY, _):
-            let newY = ScreenGeometry.clamp(seamY + delta.dy, min: work.minY + minPaneSize, max: work.maxY - minPaneSize)
+            guard let newY = constrained(seamY + delta.dy, before: seam.leftOrTopWindows,
+                                         after: seam.rightOrBottomWindows, x: false) else { return nil }
             for id in seam.leftOrTopWindows {
                 guard var f = byID[id]?.frame else { continue }
-                let bottomEdge = (newY - halfGap).rounded()
+                let bottomEdge = newY - halfGap
                 f.size.height = max(minPaneSize, bottomEdge - f.minY)
                 placements.append(WindowPlacement(windowID: id, targetFrame: f, targetDisplayID: display.id))
             }
             for id in seam.rightOrBottomWindows {
                 guard var f = byID[id]?.frame else { continue }
-                let topEdge = (newY + halfGap).rounded()
+                let topEdge = newY + halfGap
                 let newH = max(minPaneSize, f.maxY - topEdge)
                 f.origin.y = topEdge
                 f.size.height = newH
@@ -689,14 +706,16 @@ public enum SnapPlanner {
 
         case .intersection(let center):
             guard seam.quadWindows.count == 4 else { return nil }
-            let newX = ScreenGeometry.clamp(center.x + delta.dx, min: work.minX + minPaneSize, max: work.maxX - minPaneSize)
-            let newY = ScreenGeometry.clamp(center.y + delta.dy, min: work.minY + minPaneSize, max: work.maxY - minPaneSize)
-            let leftR = (newX - halfGap).rounded()
-            let rightL = (newX + halfGap).rounded()
-            let topB = (newY - halfGap).rounded()
-            let botT = (newY + halfGap).rounded()
+            let ids = seam.quadWindows
+            guard let newX = constrained(center.x + delta.dx, before: [ids[0], ids[2]],
+                                         after: [ids[1], ids[3]], x: true) else { return nil }
+            guard let newY = constrained(center.y + delta.dy, before: [ids[0], ids[1]],
+                                         after: [ids[2], ids[3]], x: false) else { return nil }
+            let leftR = newX - halfGap
+            let rightL = newX + halfGap
+            let topB = newY - halfGap
+            let botT = newY + halfGap
 
-            let ids = seam.quadWindows // [tl, tr, bl, br]
             if var f = byID[ids[0]]?.frame {
                 f.size.width = max(minPaneSize, leftR - f.minX)
                 f.size.height = max(minPaneSize, topB - f.minY)

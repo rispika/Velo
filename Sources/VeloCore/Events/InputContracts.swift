@@ -85,6 +85,7 @@ public struct TapPolicy: Sendable, Equatable {
     public var snapIslandEnabled: Bool
     public var aeroShakeEnabled: Bool
     public var trackFlowRequiresOption = false
+    public var trackFlowSessionActive = false
     public var trackFlowEnabled: Bool
     public var dockPreviewEnabled: Bool
     public var flickDockEnabled: Bool
@@ -124,6 +125,7 @@ public struct TapPolicy: Sendable, Equatable {
         snapIslandEnabled: Bool = true,
         aeroShakeEnabled: Bool = true,
         trackFlowEnabled: Bool = true,
+        trackFlowSessionActive: Bool = false,
         trackFlowRequiresOption: Bool = false,
         dockPreviewEnabled: Bool = true,
         flickDockEnabled: Bool = true,
@@ -152,6 +154,7 @@ public struct TapPolicy: Sendable, Equatable {
         self.snapIslandEnabled = snapIslandEnabled
         self.aeroShakeEnabled = aeroShakeEnabled
         self.trackFlowEnabled = trackFlowEnabled
+        self.trackFlowSessionActive = trackFlowSessionActive
         self.trackFlowRequiresOption = trackFlowRequiresOption
         self.dockPreviewEnabled = dockPreviewEnabled
         self.flickDockEnabled = flickDockEnabled
@@ -474,6 +477,7 @@ public enum EventRouter {
 
         // Auto-release tap ownership for phase-less wheel TrackFlow sessions once idle timeout elapses
         if state.isTrackFlowActive && state.trackFlowIsPhaseLess
+            && !(sample.kind == .keyDown && sample.keyCode == kVK_Escape)
             && (sample.timestamp - state.lastTrackFlowScrollAt) >= phaseLessWheelIdleReleaseSeconds {
             state.isTrackFlowActive = false
             state.trackFlowIsPhaseLess = false
@@ -679,6 +683,14 @@ public enum EventRouter {
         state: inout TapState,
         output: inout TapOutput
     ) -> TapDisposition {
+        if sample.keyCode == kVK_Escape, state.isTrackFlowActive || policy.trackFlowSessionActive {
+            state.isTrackFlowActive = false
+            state.trackFlowIsPhaseLess = false
+            state.markKeyOwned(sample.keyCode)
+            output.emit(.trackFlowCancel(generation: state.sessionGeneration), terminal: true)
+            return .consume
+        }
+
         // Never intercept chords while the user is actively recording a shortcut in Settings
         if policy.isRecordingShortcut {
             return .pass
@@ -779,15 +791,8 @@ public enum EventRouter {
             }
         }
 
-        // 2. TrackFlow active Esc cancel OR verified 1-second Maximize Esc-undo (lower + upper time bounds)
+        // 2. Verified 1-second Maximize Esc-undo (lower + upper time bounds)
         if sample.keyCode == kVK_Escape {
-            if state.isTrackFlowActive {
-                state.isTrackFlowActive = false
-                state.trackFlowIsPhaseLess = false
-                state.markKeyOwned(sample.keyCode)
-                output.emit(.trackFlowCancel(generation: state.sessionGeneration), terminal: true)
-                return .consume
-            }
             if policy.maximizeUndoID != 0
                 && sample.modifiers.isEmpty
                 && sample.timestamp >= policy.maximizeUndoCommittedAt
@@ -828,7 +833,8 @@ public enum EventRouter {
         // 1. Dock preview panel scroll takes precedence over TrackFlow!
         if policy.dockPreviewEnabled {
             let overPreviewPanel = !policy.dockPreviewPanelRect.isEmpty && policy.dockPreviewPanelRect.contains(sample.location)
-            if overPreviewPanel || state.isPointerInDockZone {
+            if overPreviewPanel { return .pass }
+            if state.isPointerInDockZone && sample.momentumPhase == .none {
                 output.emit(.dockPreviewScroll(deltaY: sample.deltaY, location: sample.location, generation: policy.generation))
                 return .pass
             }

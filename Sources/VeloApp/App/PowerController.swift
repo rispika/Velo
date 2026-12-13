@@ -14,6 +14,8 @@ final class PowerController: ObservableObject {
     }
 
     private var displays: DisplaySnapshot { DisplayCache.shared.snapshot }
+    private var lastSignature: [String] = DisplayCache.shared.snapshot.signature
+    private var pendingWake = false
     private var debounce: Task<Void, Never>?
     private var currentDrag: DragSession?
     private static let stashKey = "Velo.StashedWindows"
@@ -91,6 +93,7 @@ final class PowerController: ObservableObject {
             if reportFailure { NSSound.beep() }
             return false
         }
+        profiles.removeAll { $0.name == profile.name && $0.signature == profile.signature }
         profiles.insert(profile, at: 0)
         return true
     }
@@ -110,14 +113,21 @@ final class PowerController: ObservableObject {
         return await WindowEngine.shared.commit(plan: plan)
     }
 
-    func screenChanged() {
+    func screenChanged(fromWake: Bool = false) {
+        pendingWake = pendingWake || fromWake
         debounce?.cancel()
-        _ = DisplayCache.shared.refresh()
-        recoverStashes()
         debounce = Task {
             do { try await Task.sleep(for: .milliseconds(1300)) } catch { return }
+            let snapshot = DisplayCache.shared.refresh()
+            guard !snapshot.displays.isEmpty else { return }
+            let shouldRestore = snapshot.shouldRestore(after: lastSignature, fromWake: pendingWake)
+            pendingWake = false
+            lastSignature = snapshot.signature
+            guard shouldRestore else { return }
+            stashEpoch &+= 1
+            lastPeek = nil
             if !stashed.isEmpty { await recoverPending(stashed) }
-            if SettingsStore.shared.config.power.autoRestore { await restore(automatic: true) }
+            if !Task.isCancelled && SettingsStore.shared.config.power.autoRestore { await restore(automatic: true) }
         }
     }
 

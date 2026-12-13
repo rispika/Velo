@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-13
+
+### Fixed
+
+- Snap Groups keep separate layouts on different Spaces.
+- Escape cancels TrackFlow pinch and spread gestures before release.
+- Divider drags preserve neighboring panes and provide larger grips on flush tiles and four-way intersections.
+- Shortcut recording accepts Command chords, resolves duplicates and confirms resets. Imports validate bindings and snapping ranges.
+- Display profiles restore on topology changes or multi-display wake, match reopened windows with changed titles and replace same-name saves. Profile and workspace deletion require confirmation.
+- Vertical Dock hover zones skip shared edges. Auto-hidden Docks account for icon size, and previews ignore momentum and duplicate scroll events.
+
 ## [1.2.1] - 2026-12-13
 
 ### Fixed

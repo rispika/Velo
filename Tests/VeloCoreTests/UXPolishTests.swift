@@ -7,6 +7,69 @@ final class UXPolishTests: XCTestCase {
     private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
 
+    func testPinchEscapeAndDockScrollOwnership() {
+        let queue = SPSCRingBuffer<TapIntent>(capacity: 16)
+        var output = TapOutput(ring: queue, motionBox: TripleBuffer(initial: CoalescedMotion()))
+        var state = TapState(), policy = TapPolicy()
+        policy.trackFlowSessionActive = true
+        XCTAssertFalse(state.isTrackFlowActive)
+        for kind in [InputEventKind.keyDown, .keyUp] {
+            let sample = InputSample(timestamp: 1, kind: kind, keyCode: EventRouter.kVK_Escape)
+            XCTAssertEqual(EventRouter.route(sample: sample, policy: policy, state: &state, output: &output), .consume)
+        }
+        XCTAssertEqual(queue.pop(), .trackFlowCancel(generation: state.sessionGeneration))
+        var pinch = TrackFlowFSM()
+        _ = pinch.beginSession(now: 0, hasVacantSlots: false, phaseLessWheel: false)
+        _ = pinch.handleMagnify(delta: -0.6, now: 0.1)
+        XCTAssertEqual(pinch.cancelSession(), [.hideHUD])
+        XCTAssertTrue(pinch.endSession().isEmpty)
+        policy.trackFlowSessionActive = false
+        policy.dockPreviewEnabled = true
+        policy.dockPreviewPanelRect = area
+        state.isPointerInDockZone = true
+        func scroll(_ location: CGPoint, _ momentum: ScrollPhase) {
+            let sample = InputSample(timestamp: 2, kind: .scrollWheel, location: location,
+                                     deltaY: 5, momentumPhase: momentum)
+            XCTAssertEqual(EventRouter.route(sample: sample, policy: policy, state: &state, output: &output), .pass)
+        }
+        scroll(area.origin, .none)
+        scroll(.zero, .changed)
+        XCTAssertNil(queue.pop())
+        scroll(.zero, .none)
+        XCTAssertEqual(queue.pop(), .dockPreviewScroll(deltaY: 5, location: .zero, generation: policy.generation))
+        XCTAssertNil(queue.pop())
+    }
+
+    func testImportSanitizesAndReassignsShortcuts() throws {
+        let suite = "VeloCoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        store.update { $0.hasCompletedOnboarding = true }
+        var config = VeloConfiguration()
+        let key = ShortcutBinding(keyCode: 123, modifiers: [.option, .command])
+        config.shortcuts = [ShortcutActionID.stashLeft.rawValue: key,
+                            ShortcutActionID.leftHalf.rawValue: ShortcutBinding(keyCode: 0, modifiers: []),
+                            ShortcutActionID.rightHalf.rawValue: ShortcutBinding(keyCode: 1, modifiers: .init(rawValue: 128))]
+        config.snapMargin = 999
+        config.edgeTriggerThreshold = -1
+        try store.importJSON(JSONEncoder().encode(config))
+        XCTAssertTrue(store.config.hasCompletedOnboarding)
+        XCTAssertEqual(store.config.snapMargin, 32)
+        XCTAssertEqual(store.config.edgeTriggerThreshold, 8)
+        XCTAssertEqual(store.config.shortcuts, [ShortcutActionID.stashLeft.rawValue: key])
+        XCTAssertNil(store.conflictingAction(for: key, excluding: .leftHalf))
+        store.update { $0.power.stash = true }
+        XCTAssertEqual(store.conflictingAction(for: key, excluding: .leftHalf), .stashLeft)
+        store.update { $0.assignShortcut(key, to: .leftHalf) }
+        XCTAssertEqual(store.config.shortcuts.values.filter { $0 == key }.count, 1)
+        XCTAssertEqual(store.config.shortcuts[ShortcutActionID.leftHalf.rawValue], key)
+        config.snapMargin = -1
+        config.edgeTriggerThreshold = 999
+        XCTAssertEqual(config.sanitized().snapMargin, 0)
+        XCTAssertEqual(config.sanitized().edgeTriggerThreshold, 64)
+    }
+
     func testRingClampAndExcludedForeground() {
         let center = RingSector.center(at: area.origin, in: area)
         XCTAssertEqual(center, CGPoint(x: -1088, y: 144))
@@ -124,16 +187,16 @@ final class UXPolishTests: XCTestCase {
             return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         }
         let plist = try dictionary("Info.plist")
-        XCTAssertEqual(try contents("VERSION"), "1.2.1\n")
-        XCTAssertEqual(plist["CFBundleShortVersionString"] as? String, "1.2.1")
-        XCTAssertEqual(plist["CFBundleVersion"] as? String, "4")
-        XCTAssertTrue(try contents("CHANGELOG.md").contains("## [Unreleased]\n\n## [1.2.1] - 2026-12-13"))
+        XCTAssertEqual(try contents("VERSION"), "1.2.2\n")
+        XCTAssertEqual(plist["CFBundleShortVersionString"] as? String, "1.2.2")
+        XCTAssertEqual(plist["CFBundleVersion"] as? String, "5")
+        XCTAssertTrue(try contents("CHANGELOG.md").contains("## [Unreleased]\n\n## [1.2.2] - 2026-12-13"))
         XCTAssertTrue(try contents("project.yml").contains("INFOPLIST_FILE: \"$(VELO_SOURCE_ROOT)/Info.plist\""))
         XCTAssertTrue(try contents("Packaging/velo.rb").contains("@VERSION@"))
         let en = try dictionary("Resources/en.lproj/Localizable.strings")
         let zh = try dictionary("Resources/zh-Hans.lproj/Localizable.strings")
         XCTAssertEqual(Set(en.keys), Set(zh.keys))
-        for key in ["switcher.noMatches", "switcher.search", "workspace.copy", "ring.cancel", "group.enabled"] {
+        for key in ["switcher.noMatches", "switcher.search", "workspace.copy", "ring.cancel", "group.enabled", "power.confirmDelete", "shortcuts.confirmReset"] {
             XCTAssertNotNil(en[key])
         }
     }

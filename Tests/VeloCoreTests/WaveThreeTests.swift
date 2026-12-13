@@ -16,6 +16,64 @@ final class WaveThreeTests: XCTestCase {
                          cgID: id, frame: rect, displayID: 1)
     }
 
+    func testSpaceSwitchKeepsDormantTilesOutOfActiveGraph() {
+        var graph = SnapGroups()
+        let left = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let right = left.offsetBy(dx: 600, dy: 0)
+        let first = [window(1, left), window(2, right)]
+        let second = [window(3, left), window(4, right)]
+        let a = Set(first.map(\.id)), b = Set(second.map(\.id))
+        graph.reconcile(live: first, placed: a, displays: displays, gap: 0)
+        graph.reconcile(live: first + second, placed: b, displays: displays, gap: 0, offSpace: a)
+        XCTAssertEqual(graph.tracked.count, 4)
+        XCTAssertEqual(graph.groups.flatMap { $0.members.map(\.id) }, second.map(\.id))
+        graph.reconcile(live: first + second, placed: [], displays: displays, gap: 0, offSpace: b)
+        XCTAssertEqual(graph.groups.flatMap { $0.members.map(\.id) }, first.map(\.id))
+        graph.reconcile(live: first, placed: [], displays: displays, gap: 0, offSpace: [first[0].id])
+        XCTAssertTrue(graph.groups.isEmpty)
+    }
+
+    func testSeamBoundsAndFlushHandles() throws {
+        for x in [true, false] {
+            let first = CGRect(x: 0, y: 0, width: 400, height: 400)
+            let pair = [window(1, first), window(2, first.offsetBy(dx: x ? 400 : 0, dy: x ? 0 : 400))]
+            let kind: SeamKind = x ? .vertical(x: 400, yRange: 0...400) : .horizontal(y: 400, xRange: 0...400)
+            let seam = TileSeam(id: "s", displayID: 1, kind: kind,
+                                leftOrTopWindows: [pair[0].id], rightOrBottomWindows: [pair[1].id])
+            let grip = seam.handleRect(anchor: CGPoint(x: 400, y: 400), gap: 0)
+            XCTAssertEqual(x ? grip.width : grip.height, 10)
+            let delta = CGVector(dx: 999, dy: 999)
+            let plan = try XCTUnwrap(SnapPlanner.planSeamResize(seam: seam, delta: delta,
+                windows: pair, displays: displays, gap: 8))
+            let f = plan.placements[1].targetFrame
+            XCTAssertEqual(x ? f.maxX : f.maxY, 800)
+            XCTAssertEqual(x ? f.width : f.height, 240)
+            XCTAssertNil(SnapPlanner.planSeamResize(seam: seam, delta: delta,
+                windows: pair, displays: displays, gap: 8, minPaneSize: 400))
+        }
+        let center = CGPoint(x: 400, y: 400)
+        let quad = (0..<4).map { i in
+            window(UInt32(i + 1), CGRect(x: (i % 2) * 400, y: (i / 2) * 400, width: 400, height: 400))
+        }
+        let cross = TileSeam(id: "q", displayID: 1, kind: .intersection(center: center),
+                             leftOrTopWindows: [], rightOrBottomWindows: [], quadWindows: quad.map(\.id))
+        XCTAssertEqual(cross.handleRect(anchor: center, gap: 0), CGRect(x: 394, y: 394, width: 12, height: 12))
+        let plan = try XCTUnwrap(SnapPlanner.planSeamResize(seam: cross, delta: CGVector(dx: 999, dy: 999),
+            windows: quad, displays: displays, gap: 8))
+        XCTAssertEqual(plan.placements[3].targetFrame, CGRect(x: 560, y: 560, width: 240, height: 240))
+    }
+
+    func testOuterDockEdgesAndAutoHide() {
+        for edge in [DockEdge.left, .right] {
+            let frame = area.offsetBy(dx: edge == .left ? -1200 : 1200, dy: 10)
+            let other = DisplayInfo(id: 2, uuid: "other", bounds: frame, visibleFrame: frame,
+                                    workArea: frame, safeFrame: frame, dockEdge: edge)
+            let snap = DisplaySnapshot(generation: 1, primaryID: 1, appKitFlipY: 800, displays: [screen(edge), other])
+            XCTAssertNil(snap.dockHoverZone(for: screen(edge), hiddenTileSize: nil))
+            XCTAssertEqual(snap.dockHoverZone(for: other, hiddenTileSize: 128)?.width, 156)
+        }
+    }
+
     func testConnectedTilesCloseDragAndDissolve() throws {
         for layouts: [LayoutID] in [[.leftHalf, .rightHalf], [.firstThird, .centerThird, .lastThird],
                                    [.topLeftQuarter, .bottomLeftQuarter, .topRightQuarter, .bottomRightQuarter]] {

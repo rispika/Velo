@@ -35,28 +35,48 @@ final class SnapGroupController: NSObject {
         }
     }
 
+    func spaceChanged() async {
+        revision &+= 1
+        await refresh()
+    }
+
     private func refresh() async {
         let version = revision
         let ids = pending.union(registry.tracked.keys)
         let displays = DisplayCache.shared.snapshot
-        let live = await AXExecutor.shared.run {
-            // Include minimized windows. Validate PID and CG identity before
-            // using a frame, without polling every application's AX tree.
-            ids.compactMap { id -> WindowDescriptor? in
+        guard !ids.isEmpty else { return }
+        let result = await AXExecutor.shared.run { () -> ([WindowDescriptor], Set<WindowID>)? in
+            guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
+            var onScreenIDs: [CGWindowID: [String: Any]] = [:]
+            for row in rows where row[kCGWindowLayer as String] as? Int == 0 {
+                if let number = row[kCGWindowNumber as String] as? CGWindowID { onScreenIDs[number] = row }
+            }
+            var offSpace = Set<WindowID>()
+            let live = ids.compactMap { id -> WindowDescriptor? in
+                let visible = onScreenIDs[id.cgWindowID]
                 guard id.cgWindowID != 0, let app = NSRunningApplication(processIdentifier: id.pid),
-                      let raw = CGWindowListCopyWindowInfo(.optionIncludingWindow, id.cgWindowID) as? [[String: Any]],
-                      let row = raw.first, row[kCGWindowOwnerPID as String] as? pid_t == id.pid,
+                      let row = visible ?? (CGWindowListCopyWindowInfo(.optionIncludingWindow, id.cgWindowID)
+                          as? [[String: Any]])?.first,
+                      row[kCGWindowOwnerPID as String] as? pid_t == id.pid,
+                      row[kCGWindowLayer as String] as? Int == 0,
                       let bounds = row[kCGWindowBounds as String] as? NSDictionary,
-                      let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+                      let frame = CGRect(dictionaryRepresentation: bounds),
+                      !WindowIndex.shared.isApproximateFullscreen(frame, on: displays.display(for: frame)) else { return nil }
+                if visible == nil, !app.isHidden, !AXExecutor.shared.isMinimized(id) {
+                    offSpace.insert(id)
+                }
                 return WindowDescriptor(id: id, owner: WindowIndex.shared.appInstance(for: app),
                                         cgID: id.cgWindowID, frame: frame)
             }
+            return (live, offSpace)
         }
+        guard let (live, offSpace) = result else { return }
         guard !Task.isCancelled, revision == version else { return }
         revision &+= 1
         let settings = SettingsStore.shared
         registry.reconcile(live: live.filter { !settings.isExcluded(bundleID: $0.owner.bundleID, in: .snapping) },
-                           placed: pending, displays: displays, gap: CGFloat(settings.config.snapMargin))
+                           placed: pending, displays: displays, gap: CGFloat(settings.config.snapMargin), offSpace: offSpace)
         pending.removeAll()
         for group in registry.groups where group.members.contains(where: { divider.contains($0.id) }) {
             saved.removeAll { group.restore($0, on: displays) != nil }

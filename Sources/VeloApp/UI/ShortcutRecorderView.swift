@@ -10,14 +10,17 @@ public struct ShortcutRecorderView: View {
     public let binding: ShortcutBinding?
     public let onChange: (ShortcutBinding?) -> Void
 
-    @State private var isRecording = false
+    @Binding private var activeAction: ShortcutActionID?
+    private var isRecording: Bool { activeAction == action }
     @State private var modifierHint: String?
 
     public init(
         action: ShortcutActionID,
         binding: ShortcutBinding?,
+        activeAction: Binding<ShortcutActionID?>,
         onChange: @escaping (ShortcutBinding?) -> Void
     ) {
+        self._activeAction = activeAction
         self.action = action
         self.binding = binding
         self.onChange = onChange
@@ -36,7 +39,7 @@ public struct ShortcutRecorderView: View {
     public var body: some View {
         HStack(spacing: 6) {
             Button {
-                isRecording.toggle()
+                activeAction = isRecording ? nil : action
                 modifierHint = nil
             } label: {
                 Text(label)
@@ -60,16 +63,19 @@ public struct ShortcutRecorderView: View {
         .background {
             if isRecording {
                 HotkeyCaptureView(
-                    isRecording: $isRecording,
+                    isRecording: isRecording,
                     onCapture: { captured in
-                        isRecording = false
+                        guard isRecording else { return }
+                        activeAction = nil
                         onChange(captured)
                     },
                     onCancel: {
-                        isRecording = false
+                        guard isRecording else { return }
+                        activeAction = nil
                     },
                     onClear: {
-                        isRecording = false
+                        guard isRecording else { return }
+                        activeAction = nil
                         onChange(nil)
                     },
                     onMissingModifier: {
@@ -85,7 +91,7 @@ public struct ShortcutRecorderView: View {
 }
 
 private struct HotkeyCaptureView: NSViewRepresentable {
-    @Binding var isRecording: Bool
+    let isRecording: Bool
     let onCapture: (ShortcutBinding) -> Void
     let onCancel: () -> Void
     let onClear: () -> Void
@@ -108,7 +114,6 @@ private struct HotkeyCaptureView: NSViewRepresentable {
         nsView.onMissingModifier = onMissingModifier
         nsView.isRecording = isRecording
         if isRecording {
-            AppCoordinator.shared.setRecordingShortcut(true)
             if let window = nsView.window {
                 nsView.activate(in: window)
             }
@@ -129,6 +134,7 @@ private final class HotkeyCaptureNSView: NSView {
     var onClear: (() -> Void)?
     var onMissingModifier: (() -> Void)?
 
+    private static weak var current: HotkeyCaptureNSView?
     private var isCapturing = false
     private weak var observedWindow: NSWindow?
     private weak var priorFirstResponder: NSResponder?
@@ -155,6 +161,8 @@ private final class HotkeyCaptureNSView: NSView {
             return
         }
         tearDown()
+        Self.current?.tearDown()
+        Self.current = self
         observedWindow = window
         if window.firstResponder !== self {
             priorFirstResponder = window.firstResponder
@@ -180,7 +188,7 @@ private final class HotkeyCaptureNSView: NSView {
             NotificationCenter.default.removeObserver(token)
             didResignObserver = nil
         }
-        if isCapturing, let window = observedWindow {
+        if isCapturing, let window = observedWindow, window.firstResponder === self {
             if let prior = priorFirstResponder,
                ((prior as? NSView)?.window === window || prior === window) {
                 window.makeFirstResponder(prior)
@@ -188,7 +196,8 @@ private final class HotkeyCaptureNSView: NSView {
                 window.makeFirstResponder(nil)
             }
         }
-        if isCapturing || isRecording {
+        if Self.current === self {
+            Self.current = nil
             AppCoordinator.shared.setRecordingShortcut(false)
         }
         isCapturing = false
@@ -207,6 +216,16 @@ private final class HotkeyCaptureNSView: NSView {
             super.keyDown(with: event)
             return
         }
+        capture(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isRecording, isCapturing else { return super.performKeyEquivalent(with: event) }
+        capture(event)
+        return true
+    }
+
+    private func capture(_ event: NSEvent) {
         let code = UInt32(event.keyCode)
         switch code {
         case HotkeyKeyCodes.escape:

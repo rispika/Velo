@@ -360,6 +360,8 @@ private struct GeneralSettingsView: View {
 private struct ShortcutsSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @State private var query = ""
+    @State private var activeAction: ShortcutActionID?
+    @State private var confirmingReset = false
 
     private static let groups: [(titleKey: String, ids: [ShortcutActionID])] = [
         ("shortcuts.layouts", [
@@ -383,7 +385,14 @@ private struct ShortcutsSettingsView: View {
                 TextField(L10n.text("shortcuts.search"), text: $query)
                     .textFieldStyle(.roundedBorder)
                 Button(L10n.text("shortcuts.reset")) {
-                    viewModel.update { $0.shortcuts = VeloConfiguration.defaultShortcuts() }
+                    activeAction = nil
+                    confirmingReset = true
+                }
+                .alert(L10n.text("shortcuts.confirmReset"), isPresented: $confirmingReset) {
+                    Button(L10n.text("shortcuts.reset"), role: .destructive) {
+                        viewModel.update { $0.shortcuts = VeloConfiguration.defaultShortcuts() }
+                    }
+                    Button(L10n.text("ring.cancel"), role: .cancel) {}
                 }
                 .controlSize(.small)
             }
@@ -406,14 +415,9 @@ private struct ShortcutsSettingsView: View {
                                     ShortcutRecorderView(
                                         action: action,
                                         binding: viewModel.config.shortcuts[action.rawValue],
+                                        activeAction: $activeAction,
                                         onChange: { newValue in
-                                            viewModel.update { cfg in
-                                                if let newValue {
-                                                    cfg.shortcuts[action.rawValue] = newValue
-                                                } else {
-                                                    cfg.shortcuts.removeValue(forKey: action.rawValue)
-                                                }
-                                            }
+                                            viewModel.update { $0.assignShortcut(newValue, to: action) }
                                         }
                                     )
                                 }
@@ -423,6 +427,7 @@ private struct ShortcutsSettingsView: View {
                 }
             }
         }
+        .onChange(of: query) { activeAction = nil }
         .onAppear { viewModel.refreshFailedShortcuts() }
     }
 
@@ -490,6 +495,20 @@ private struct SnappingSettingsView: View {
     }
 }
 
+private struct DeleteProfileButton: View {
+    let name: String
+    let onDelete: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        Button(L10n.text("power.delete"), role: .destructive) { confirming = true }
+            .alert(L10n.format("power.confirmDelete", name), isPresented: $confirming) {
+                Button(L10n.text("power.delete"), role: .destructive, action: onDelete)
+                Button(L10n.text("ring.cancel"), role: .cancel) {}
+            }
+    }
+}
+
 private struct WorkspaceSettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject private var controller = PowerController.shared
@@ -514,7 +533,7 @@ private struct WorkspaceSettingsView: View {
                         Spacer()
                         Button(L10n.text("menu.restore")) { Task { await controller.restore(profile) } }
                             .disabled(profile.signature != DisplayCache.shared.snapshot.signature)
-                        Button(L10n.text("power.delete"), role: .destructive) { controller.delete(profile) }
+                        DeleteProfileButton(name: profile.name) { controller.delete(profile) }
                     }
                 }
             }
@@ -563,7 +582,7 @@ private struct WorkspaceSection: View {
                         island = profile.island
                         layouts = profile.layouts
                     }
-                    Button(L10n.text("power.delete"), role: .destructive) {
+                    DeleteProfileButton(name: profile.name) {
                         if editingOriginalName == profile.name { resetEditor() }
                         controller.set(profile, remove: true)
                     }

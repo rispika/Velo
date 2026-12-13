@@ -96,6 +96,35 @@ public struct DisplaySnapshot: Sendable, Equatable {
 
     public static let empty = DisplaySnapshot(generation: 0, primaryID: 0, appKitFlipY: 0, displays: [])
 
+    public func hasDockEdge(_ screen: DisplayInfo) -> Bool {
+        let bounds = screen.bounds
+        guard screen.dockEdge == .left || screen.dockEdge == .right else { return true }
+        return !displays.contains { other in
+            guard other.id != screen.id, other.bounds.minY < bounds.maxY,
+                  other.bounds.maxY > bounds.minY else { return false }
+            return screen.dockEdge == .left
+                ? abs(other.bounds.maxX - bounds.minX) < 1
+                : abs(other.bounds.minX - bounds.maxX) < 1
+        }
+    }
+
+    public func dockHoverZone(for screen: DisplayInfo, hiddenTileSize: CGFloat?) -> CGRect? {
+        guard hasDockEdge(screen) else { return nil }
+        let b = screen.bounds, visible = screen.visibleFrame
+        let thickness = hiddenTileSize.map { max(72, $0 + 28) }
+        switch screen.dockEdge {
+        case .left:
+            let w = thickness ?? max(64, visible.minX - b.minX + 18)
+            return CGRect(x: b.minX, y: b.minY, width: w, height: b.height)
+        case .right:
+            let w = thickness ?? max(64, b.maxX - visible.maxX + 18)
+            return CGRect(x: b.maxX - w, y: b.minY, width: w, height: b.height)
+        case .bottom, .unknown:
+            let h = thickness ?? max(72, b.maxY - visible.maxY + 20)
+            return CGRect(x: b.minX, y: b.maxY - h, width: b.width, height: h)
+        }
+    }
+
     public var primary: DisplayInfo? {
         displays.first(where: { $0.id == primaryID }) ?? displays.first
     }

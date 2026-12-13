@@ -79,6 +79,7 @@ public final class DockPreviewController {
         let displays = DisplayCache.shared.snapshot
         guard !isVisible, SettingsStore.shared.config.dockPreviewEnabled,
               let screen = displays.display(containing: motion.location) else { return }
+        guard displays.hasDockEdge(screen) else { warming?.cancel(); return }
         switch predictor.sample(motion, on: screen) {
         case .keep: break
         case .cancel: warming?.cancel()
@@ -892,6 +893,7 @@ private final class DockPreviewCardView: NSView {
             super.scrollWheel(with: event)
             return
         }
+        guard event.momentumPhase == [] else { return }
         let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 20
         onScroll?(descriptor, event.scrollingDeltaY * scale)
     }

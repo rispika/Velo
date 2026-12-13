@@ -127,20 +127,12 @@ public final class DisplayCache {
 
     /// Approximate Dock hover strips (Quartz) for fast tap-thread prefiltering.
     public func dockHoverZones() -> [CGRect] {
-        let snap = snapshot
-        return snap.displays.map { d in
-            switch d.dockEdge {
-            case .left:
-                let w = max(64, d.visibleFrame.minX - d.bounds.minX + 18)
-                return CGRect(x: d.bounds.minX, y: d.bounds.minY, width: w, height: d.bounds.height)
-            case .right:
-                let w = max(64, d.bounds.maxX - d.visibleFrame.maxX + 18)
-                return CGRect(x: d.bounds.maxX - w, y: d.bounds.minY, width: w, height: d.bounds.height)
-            case .bottom, .unknown:
-                let h = max(72, d.bounds.maxY - d.visibleFrame.maxY + 20)
-                return CGRect(x: d.bounds.minX, y: d.bounds.maxY - h, width: d.bounds.width, height: h)
-            }
-        }
+        let prefs = UserDefaults(suiteName: "com.apple.dock")
+        let tile = (prefs?.object(forKey: "tilesize") as? NSNumber)?.doubleValue ?? 48
+        let large = (prefs?.object(forKey: "largesize") as? NSNumber)?.doubleValue ?? 128
+        let size = prefs?.bool(forKey: "magnification") == true ? max(tile, large) : tile
+        let hiddenSize = prefs?.bool(forKey: "autohide") == true ? CGFloat(size) : nil
+        return snapshot.displays.compactMap { snapshot.dockHoverZone(for: $0, hiddenTileSize: hiddenSize) }
     }
 
     private func screenDisplayID(_ screen: NSScreen) -> CGDirectDisplayID {

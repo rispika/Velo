@@ -1,6 +1,10 @@
 import Foundation
 
 public extension DisplaySnapshot {
+    func shouldRestore(after previous: [String], fromWake: Bool) -> Bool {
+        !displays.isEmpty && (signature != previous || (fromWake && displays.count > 1))
+    }
+
     var signature: [String] { Set(displays.map(\.uuid)).sorted() }
 }
 
@@ -38,13 +42,14 @@ public struct DisplayProfile: Codable, Identifiable, Sendable, Equatable {
         var placements: [WindowPlacement] = []
         var used = Set<WindowID>()
         // Reserve exact lifetime identities before matching reopened documents by title.
-        for exact in [true, false] {
+        enum Match { case identity, title, bundle }
+        for match in [Match.identity, .title, .bundle] {
             for entry in entries where !used.contains(entry.window) {
                 guard let display = displays.display(withUUID: entry.screen),
                       let index = remaining.firstIndex(where: { candidate in
-                          if exact { return candidate.id == entry.window && candidate.owner == entry.owner }
+                          if match == .identity { return candidate.id == entry.window && candidate.owner == entry.owner }
                           return candidate.owner.bundleID == entry.owner.bundleID &&
-                              entry.title?.isEmpty == false && entry.title == candidate.title
+                              (match == .bundle || (entry.title?.isEmpty == false && entry.title == candidate.title))
                       }) else { continue }
                 let window = remaining.remove(at: index)
                 used.insert(entry.window)

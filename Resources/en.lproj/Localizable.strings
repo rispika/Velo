@@ -363,3 +363,5 @@
 "group.enabled.hint" = "Bring tiled windows forward together. Right-click a preview to minimize or ungroup them.";
 "workspace.conflict" = "Another workspace already uses this name.";
 "workspace.cancel" = "Cancel editing";
+"shortcuts.confirmReset" = "Reset all shortcuts to their defaults?";
+"power.confirmDelete" = "Delete “%@”?";

@@ -16,7 +16,6 @@ public final class SplitDividerController {
     public static let shared = SplitDividerController()
 
     private static let hoverTolerance: CGFloat = 5
-    private static let intersectionTolerance: CGFloat = 5
     private static let refreshInterval: TimeInterval = 0.1   // ~10Hz seam refresh
     private static let dragApplyInterval: TimeInterval = 1.0 / 30.0
     private static let doubleClickInterval: TimeInterval = 0.4
@@ -227,7 +226,7 @@ public final class SplitDividerController {
         // 4-way center intersections win under the cursor.
         for seam in seams {
             guard case .intersection(let center) = seam.kind else { continue }
-            if hypot(point.x - center.x, point.y - center.y) <= Self.intersectionTolerance,
+            if seam.handleRect(anchor: center, gap: CGFloat(SettingsStore.shared.config.snapMargin)).contains(point),
                !isSeamOccluded(seam, at: point) {
                 return seam
             }
@@ -290,7 +289,7 @@ public final class SplitDividerController {
         let anchor = handleAnchor(for: seam, pointer: point)
         placePanel(atQuartz: anchor)
         handleSeam = seam
-        gripRect = seam.handleRect(anchor: anchor, windows: seamWindows)
+        gripRect = seam.handleRect(anchor: anchor, gap: CGFloat(SettingsStore.shared.config.snapMargin))
         if dragSeam == nil { AppCoordinator.shared.setSplitDividerHotRect(gripRect) }
         if !panel.isVisible {
             panel.orderFrontRegardless()

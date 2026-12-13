@@ -31,6 +31,9 @@ public final class EventHub: @unchecked Sendable {
     private let intentRing = SPSCRingBuffer<TapIntent>(capacity: 512)
 
     private let wakePending: UnsafeMutablePointer<VeloAtomicU64>
+    // AppKit may deliver magnify-ended before the main run loop drains the Escape intent.
+    private let escapeEpoch: UnsafeMutablePointer<VeloAtomicU64>
+    var trackFlowEscapeEpoch: UInt64 { velo_atomic_u64_load_acquire(escapeEpoch) }
     private let oobResetGen: UnsafeMutablePointer<VeloAtomicU64>
     private var lastObservedResetGen: UInt64 = 0
 
@@ -44,6 +47,8 @@ public final class EventHub: @unchecked Sendable {
     @MainActor private var motionHandlers: [UUID: MotionHandler] = [:]
 
     private init() {
+        escapeEpoch = .allocate(capacity: 1)
+        velo_atomic_u64_init(escapeEpoch, 0)
         wakePending = .allocate(capacity: 1)
         oobResetGen = .allocate(capacity: 1)
         velo_atomic_u64_init(wakePending, 0)
@@ -51,6 +56,7 @@ public final class EventHub: @unchecked Sendable {
     }
 
     deinit {
+        escapeEpoch.deallocate()
         wakePending.deallocate()
         oobResetGen.deallocate()
     }
@@ -350,6 +356,9 @@ public final class EventHub: @unchecked Sendable {
         let policy = policyBox.readLatest()
         var output = TapOutput(ring: intentRing, motionBox: motionBox)
 
+        if sample.kind == .keyDown, sample.keyCode == EventRouter.kVK_Escape, policy.trackFlowSessionActive {
+            velo_atomic_u64_store_release(escapeEpoch, trackFlowEscapeEpoch &+ 1)
+        }
         let disposition = EventRouter.route(
             sample: sample,
             policy: policy,

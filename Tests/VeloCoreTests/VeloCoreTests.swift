@@ -878,8 +878,8 @@ extension VeloCoreTests {
         }
         let seam = try XCTUnwrap(SnapPlanner.detectSeams(on: display, windows: windows, gap: 8).first)
         let grip = seam.handleRect(anchor: CGPoint(x: 960, y: 400), windows: windows)
-        XCTAssertEqual(grip, CGRect(x: 956, y: 358, width: 8, height: 84))
-        XCTAssertFalse(grip.contains(CGPoint(x: 955, y: 400)))
+        XCTAssertEqual(grip, CGRect(x: 955, y: 358, width: 10, height: 84))
+        XCTAssertFalse(grip.contains(CGPoint(x: 954, y: 400)))
         XCTAssertFalse(grip.contains(CGPoint(x: 965, y: 400)))
         XCTAssertFalse(grip.contains(CGPoint(x: 960, y: 800)))
         let plan = try XCTUnwrap(SnapPlanner.planSeamResize(

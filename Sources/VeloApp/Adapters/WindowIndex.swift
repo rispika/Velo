@@ -129,7 +129,7 @@ public final class WindowIndex: @unchecked Sendable {
         return ms
     }
 
-    private func isApproximateFullscreen(_ frame: CGRect, on display: DisplayInfo?) -> Bool {
+    func isApproximateFullscreen(_ frame: CGRect, on display: DisplayInfo?) -> Bool {
         guard let d = display else { return false }
         return abs(frame.minX - d.bounds.minX) <= 2
             && abs(frame.minY - d.bounds.minY) <= 2

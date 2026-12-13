@@ -34,7 +34,16 @@ final class PowerFeatureTests: XCTestCase {
         XCTAssertEqual(plan.placements.last?.targetDisplayID, 5)
         XCTAssertEqual(plan.placements.last?.targetFrame, CGRect(x: -1800, y: 160, width: 800, height: 400))
         XCTAssertEqual(profile.plan(displays: old, windows: [two])?.placements.count, 1)
-        XCTAssertNil(profile.plan(displays: old, windows: [window(5, "different", 0)]))
+        let reopened = try XCTUnwrap(profile.plan(displays: old, windows: [
+            window(5, "different", 0), window(6, "doc", 0), window(7, "extra", 0)
+        ]))
+        XCTAssertEqual(reopened.placements.map(\.windowID), [WindowID(6), WindowID(5)])
+        XCTAssertEqual(reopened.placements.map(\.targetFrame), [one.frame!, two.frame!])
+        XCTAssertNil(profile.plan(displays: old, windows: [window(5, "different", 0, app: "other")]))
+        XCTAssertFalse(old.shouldRestore(after: old.signature, fromWake: false))
+        XCTAssertTrue(old.shouldRestore(after: old.signature, fromWake: true))
+        XCTAssertFalse(displays([a]).shouldRestore(after: ["a"], fromWake: true))
+        XCTAssertTrue(displays([a]).shouldRestore(after: old.signature, fromWake: false))
     }
 
     func testDragAnchorsAndMinimumSize() {

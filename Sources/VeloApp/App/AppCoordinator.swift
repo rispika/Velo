@@ -114,7 +114,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
         }
         wnc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.refreshFullscreenSuspension() }
+            Task { @MainActor in
+                self?.refreshFullscreenSuspension()
+                await SnapGroupController.shared.spaceChanged()
+            }
         }
         wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -124,11 +127,12 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
         }
 
+        _ = PowerController.shared // Capture the initial display signature before any change.
         nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in PowerController.shared.screenChanged() }
         }
         wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in PowerController.shared.screenChanged() }
+            Task { @MainActor in PowerController.shared.screenChanged(fromWake: true) }
         }
         frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         refreshFullscreenSuspension()
@@ -237,6 +241,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             snapIslandEnabled: cfg.snapIslandEnabled,
             aeroShakeEnabled: cfg.aeroShakeEnabled,
             trackFlowEnabled: cfg.trackFlowEnabled,
+            trackFlowSessionActive: TrackFlowCoordinator.shared.isSessionActive,
             trackFlowRequiresOption: cfg.trackFlowRequiresOption == true,
             dockPreviewEnabled: cfg.dockPreviewEnabled,
             flickDockEnabled: cfg.flickDockEnabled,

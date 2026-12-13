@@ -286,6 +286,28 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
         Set(excludedBundleIDs).union(self[exclusions: scope])
     }
 
+    public func sanitized() -> Self {
+        var copy = self
+        copy.snapMargin = min(32, max(0, snapMargin))
+        copy.edgeTriggerThreshold = min(64, max(8, edgeTriggerThreshold))
+        copy.shortcuts = shortcuts.compactMapValues { binding in
+            let flags = binding.modifiers.intersection([.command, .control, .option, .shift])
+            return flags.isEmpty ? nil : ShortcutBinding(keyCode: binding.keyCode, modifiers: flags)
+        }
+        return copy
+    }
+
+    public func shortcutEnabled(_ action: ShortcutActionID) -> Bool {
+        power.stash || ![.stashLeft, .stashRight, .stashBottom, .peek].contains(action)
+    }
+
+    public mutating func assignShortcut(_ binding: ShortcutBinding?, to action: ShortcutActionID) {
+        if let binding {
+            shortcuts = shortcuts.filter { $0.value != binding }
+        }
+        shortcuts[action.rawValue] = binding
+    }
+
     public var shortcuts: [String: ShortcutBinding] = VeloConfiguration.defaultShortcuts()
 
     public init() {}
@@ -393,10 +415,9 @@ public final class SettingsStore: @unchecked Sendable {
     /// Detect if a proposed shortcut conflicts with an existing binding.
     public func conflictingAction(for binding: ShortcutBinding, excluding action: ShortcutActionID) -> ShortcutActionID? {
         let snap = config
-        for (raw, existing) in snap.shortcuts where raw != action.rawValue && existing == binding {
-            return ShortcutActionID(rawValue: raw)
+        return ShortcutActionID.allCases.first {
+            $0 != action && snap.shortcutEnabled($0) && snap.shortcuts[$0.rawValue] == binding
         }
-        return nil
     }
 
     public func exportJSON() throws -> Data {
@@ -407,7 +428,12 @@ public final class SettingsStore: @unchecked Sendable {
 
     public func importJSON(_ data: Data) throws {
         let decoded = try JSONDecoder().decode(VeloConfiguration.self, from: data)
-        update { $0 = decoded }
+        let imported = decoded.sanitized()
+        update { config in
+            let completed = config.hasCompletedOnboarding
+            config = imported
+            config.hasCompletedOnboarding = completed
+        }
     }
 }
 

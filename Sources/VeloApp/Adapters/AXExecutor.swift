@@ -464,6 +464,11 @@ public final class AXExecutor: @unchecked Sendable {
         }
     }
 
+    func isMinimized(_ id: WindowID) -> Bool {
+        guard let element = resolveElement(for: id).element else { return false }
+        return readBoolAttribute(element, kAXMinimizedAttribute as String) == true
+    }
+
     private func readBoolAttribute(_ el: AXUIElement, _ attr: String) -> Bool? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }

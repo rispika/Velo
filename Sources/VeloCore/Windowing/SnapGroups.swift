@@ -43,7 +43,7 @@ public struct SnapGroups: Sendable {
     }
 
     public mutating func reconcile(live: [WindowDescriptor], placed: Set<WindowID>,
-                                   displays: DisplaySnapshot, gap: CGFloat) {
+                                   displays: DisplaySnapshot, gap: CGFloat, offSpace: Set<WindowID> = []) {
         var next: [WindowID: WindowDescriptor] = [:]
         for w in live {
             guard let frame = w.frame, w.cgID != nil, !w.state.isFullscreen,
@@ -60,7 +60,10 @@ public struct SnapGroups: Sendable {
         tracked = next
         groups = []
         for display in displays.displays {
-            let windows = next.values.filter { $0.displayID == display.id }.sorted { $0.id.rawValue < $1.id.rawValue }
+            // Keep dormant placements tracked so returning to their Space restores the graph.
+            let windows = next.values.filter {
+                $0.displayID == display.id && !offSpace.contains($0.id)
+            }.sorted { $0.id.rawValue < $1.id.rawValue }
             var components: [Set<WindowID>] = []
             for seam in SnapPlanner.detectSeams(on: display, windows: windows, gap: gap, tolerance: 4) {
                 var ids = Set(seam.leftOrTopWindows + seam.rightOrBottomWindows + seam.quadWindows)

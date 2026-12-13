@@ -363,3 +363,5 @@
 "group.enabled.hint" = "切换窗口时同时前置相邻的平铺窗口。右键点按预览可整组最小化或解散分组。";
 "workspace.conflict" = "已有同名工作区，请换一个名称。";
 "workspace.cancel" = "取消编辑";
+"shortcuts.confirmReset" = "将所有快捷键恢复为默认设置？";
+"power.confirmDelete" = "删除“%@”？";

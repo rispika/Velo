@@ -2,6 +2,8 @@ import Cocoa
 import CoreGraphics
 import VeloCore
 
+extension NSRunningApplication: @retroactive RunningAppInfo {}
+
 /// Fast off-tap window & running-application index backed by CGWindowListCopyWindowInfo.
 /// Never invoke from the CGEventTap thread.
 public final class WindowIndex: @unchecked Sendable {
@@ -24,10 +26,11 @@ public final class WindowIndex: @unchecked Sendable {
             return []
         }
 
-        let runningApps = Dictionary(
-            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }
-        )
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // AppKit allows background reads of runningApplications and individual
+        // app properties. Resolve focus from the same list without a main-queue hop.
+        let apps = NSWorkspace.shared.runningApplications
+        let runningApps = RunningAppIndex.byPID(apps)
+        let frontPID = apps.first(where: { $0.isActive })?.processIdentifier
 
         lock.lock()
         generation &+= 1
@@ -39,7 +42,7 @@ public final class WindowIndex: @unchecked Sendable {
 
         for entry in rawList {
             guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
-            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid > 0 else { continue }
             if excludingOwnPID && pid == ownPID { continue }
             guard let cgID = entry[kCGWindowNumber as String] as? CGWindowID else { continue }
             guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
@@ -107,7 +110,7 @@ public final class WindowIndex: @unchecked Sendable {
     public func regularRunningApps() -> [NSRunningApplication] {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         return NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && $0.processIdentifier != ownPID && !$0.isTerminated
+            $0.processIdentifier > 0 && $0.activationPolicy == .regular && $0.processIdentifier != ownPID && !$0.isTerminated
         }
     }
 

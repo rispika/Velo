@@ -33,6 +33,23 @@ final class WaveThreeTests: XCTestCase {
         XCTAssertTrue(graph.groups.isEmpty)
     }
 
+    func testSeamResizeKeepsFirstDescriptorForDuplicateWindowID() throws {
+        let rect = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let left = window(1, rect)
+        let right = window(2, rect.offsetBy(dx: 600, dy: 0))
+        let duplicate = window(1, rect.offsetBy(dx: 100, dy: 0))
+        let seam = TileSeam(id: "s", displayID: 1, kind: .vertical(x: 600, yRange: 0...800),
+                            leftOrTopWindows: [left.id], rightOrBottomWindows: [right.id])
+        func resize(_ windows: [WindowDescriptor]) throws -> [WindowPlacement] {
+            try XCTUnwrap(SnapPlanner.planSeamResize(seam: seam, delta: CGVector(dx: 50, dy: 0),
+                windows: windows, displays: displays, gap: 0)).placements
+        }
+        let expected = try resize([left, right])
+        XCTAssertEqual(expected.count, 2)
+        XCTAssertEqual(try resize([left, duplicate, right]), expected)
+        XCTAssertEqual(try resize([left, right, duplicate]), expected)
+    }
+
     func testSeamBoundsAndFlushHandles() throws {
         for x in [true, false] {
             let first = CGRect(x: 0, y: 0, width: 400, height: 400)

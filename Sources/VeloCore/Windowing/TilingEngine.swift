@@ -646,7 +646,7 @@ public enum SnapPlanner {
     ) -> PlacementPlan? {
         guard let display = displays.display(withID: seam.displayID) else { return nil }
         let work = display.workArea
-        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+        let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let halfGap = max(0, gap) * 0.5
         var placements: [WindowPlacement] = []
 

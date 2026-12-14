@@ -153,7 +153,7 @@ public final class CommandTabPlusController {
             ordered.append(pid)
             seen.insert(pid)
         }
-        for app in running where !seen.contains(app.processIdentifier) {
+        for app in running where seen.insert(app.processIdentifier).inserted {
             ordered.append(app.processIdentifier)
         }
         mruPIDs = ordered
@@ -161,14 +161,14 @@ public final class CommandTabPlusController {
 
     private func noteActivated(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
-        guard app.activationPolicy == .regular, pid != ownPID, !app.isTerminated else { return }
+        guard pid > 0, app.activationPolicy == .regular, pid != ownPID, !app.isTerminated else { return }
         mruPIDs.removeAll { $0 == pid }
         mruPIDs.insert(pid, at: 0)
     }
 
     private func noteLaunched(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
-        guard app.activationPolicy == .regular, pid != ownPID else { return }
+        guard pid > 0, app.activationPolicy == .regular, pid != ownPID else { return }
         mruPIDs.removeAll { $0 == pid }
         mruPIDs.insert(pid, at: 0)
     }
@@ -203,9 +203,8 @@ public final class CommandTabPlusController {
 
     private func apps() -> [NSRunningApplication] {
         let running = WindowIndex.shared.regularRunningApps()
-        var byPID: [pid_t: NSRunningApplication] = [:]
         let excluded = SettingsStore.shared.excludedBundleIDSet(for: .commandTab)
-        for app in running where !excluded.contains(app.bundleIdentifier ?? "") { byPID[app.processIdentifier] = app }
+        let byPID = RunningAppIndex.byPID(running.filter { !excluded.contains($0.bundleIdentifier ?? "") })
         return mruPIDs.compactMap { byPID[$0] }
     }
 
@@ -349,7 +348,7 @@ public final class CommandTabPlusController {
         pageSize = max(1, min(9, Int((width - 100) / 178)))
         let list = apps()
         let pids = list.map(\.processIdentifier)
-        appNames = Dictionary(uniqueKeysWithValues: list.map { ($0.processIdentifier, $0.localizedName ?? "") })
+        appNames = RunningAppIndex.namesByPID(list)
         rebuildContent()
         Task {
             let results = await withTaskGroup(of: (Int, [WindowDescriptor]).self) { group in

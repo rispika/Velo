@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-14
+
+### Fixed
+
+- TrackFlow and Command-Tab ignore invalid process IDs and prefer live apps when macOS reports duplicate IDs.
+- Divider resizing no longer crashes when the window list contains duplicate window IDs.
+
 ## [1.2.2] - 2026-12-13
 
 ### Fixed

@@ -345,6 +345,45 @@ final class DisplayNavigationTests: XCTestCase {
         XCTAssertEqual(roundTrip, configured)
     }
 
+    func testUpgradeFromPreMeetingAndMeetingVersionsPreservesCustomBindings() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = SettingsStore(defaults: defaults)
+        let bindings = VeloConfiguration.defaultShortcuts()
+        var old = VeloConfiguration()
+        old.power.stash = true
+        for action in ShortcutActionID.displayShortcutActions { old.shortcuts[action.rawValue] = nil }
+        old.shortcuts["firstThird"] = bindings["moveWindowDisplayLeft"]
+        old.shortcuts["centerThird"] = bindings["moveWindowDisplayUp"]
+        old.shortcuts["lastThird"] = bindings["moveWindowDisplayRight"]
+        old.shortcuts["closeWindow"] = bindings["focusDisplayDown"]
+        old.shortcuts["toggleSafeMode"] = nil
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        json["hasDisplayShortcuts"] = nil
+        for preMeeting in [false, true] {
+            if preMeeting { json["hasMeetingShortcuts"] = nil }
+            try store.importJSON(JSONSerialization.data(withJSONObject: json))
+            let config = store.config
+            XCTAssertTrue(config.power.stash)
+            XCTAssertTrue(config.power.snapGroups)
+            XCTAssertTrue(config.displayShortcutsEnabled)
+            XCTAssertEqual(config.shortcuts["toggleSafeMode"] != nil, preMeeting)
+            XCTAssertNil(config.shortcuts["focusDisplayDown"])
+            XCTAssertEqual(config.shortcuts["closeWindow"], bindings["focusDisplayDown"])
+            for action in ShortcutActionID.displayShortcutActions where action != .focusDisplayDown {
+                XCTAssertEqual(config.shortcuts[action.rawValue], bindings[action.rawValue])
+            }
+            for key in ["firstThird", "centerThird", "lastThird"] {
+                XCTAssertEqual(config.shortcuts[key], bindings[key])
+            }
+            XCTAssertEqual(Set(config.shortcuts.values).count, config.shortcuts.count)
+            store.update { $0.assignShortcut(nil, to: .moveWindowDisplayLeft) }
+            try store.importJSON(store.exportJSON())
+            XCTAssertNil(store.config.shortcuts["moveWindowDisplayLeft"])
+        }
+    }
+
     func testDefaultShortcutsHaveZeroConflictsAndRequiredPhysicalBindings() throws {
         let defaults = VeloConfiguration.defaultShortcuts()
         let bindings = Array(defaults.values)

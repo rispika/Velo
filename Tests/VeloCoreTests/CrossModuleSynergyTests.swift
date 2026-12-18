@@ -61,6 +61,27 @@ final class CrossModuleSynergyTests: XCTestCase {
         XCTAssertNil(group.planDisplayTransfer(from: screen(), to: screen(), gap: 8))
     }
 
+    func testDisplayMovesReconcileSplitAndReunitedGroup() throws {
+        let dual = DisplaySnapshot(generation: 4, primaryID: 1, appKitFlipY: 800, displays: [screen(), second])
+        let members = try group().members
+        let ids = Set(members.map(\.id))
+        var graph = SnapGroups()
+        graph.reconcile(live: members, placed: ids, displays: dual, gap: 8)
+        XCTAssertEqual(graph.groups.count, 1)
+        let plan = try XCTUnwrap(DisplayNavigation.planMoveScreenWindows(
+            members, from: 1, direction: .right, displays: dual))
+        let moved = try members.map { member in
+            let placement = try XCTUnwrap(plan.placements.first { $0.windowID == member.id })
+            return WindowDescriptor(id: member.id, owner: member.owner, cgID: member.cgID,
+                                    frame: placement.targetFrame, displayID: 2)
+        }
+        graph.reconcile(live: [moved[0], members[1]], placed: [moved[0].id], displays: dual, gap: 8)
+        XCTAssertTrue(graph.groups.isEmpty)
+        graph.reconcile(live: moved, placed: ids, displays: dual, gap: 8)
+        XCTAssertEqual(graph.groups.count, 1)
+        XCTAssertEqual(graph.groups.first?.screen, second.uuid)
+    }
+
     func testRoundedJunctionTransfer() throws {
         let members = [window(1, CGRect(x: 8, y: 8, width: 587, height: 784)),
                        window(2, CGRect(x: 604, y: 8, width: 588, height: 389)),

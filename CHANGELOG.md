@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
+- Added directional window moves and focus across displays, whole-screen transfers, display swaps and bidirectional workspace cycling.
+- Added a master switch, individual shortcut controls and optional cursor movement for display focus.
+- Moved the default thirds shortcuts to Shift-Control-Option-1/2/3 to free the arrow keys for display moves. Existing custom bindings take priority.
+- Excluded Meeting Safe Mode windows from display moves, swaps and focus selection.
+
 ## [1.3.0] - 2026-12-18
 
 - Added Meeting Safe Mode, private window stashing and masked previews, optional meeting detection and presentation presets.

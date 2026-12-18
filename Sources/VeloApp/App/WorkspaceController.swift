@@ -48,13 +48,13 @@ final class WorkspaceController: ObservableObject {
         switching = Task {
             let apps = WindowIndex.shared.regularRunningApps()
             let focus = apps.first { $0.bundleIdentifier == profile.focusApp }
-            focus?.unhide()
+            if let focus, !SafeModeController.shared.privateApp(focus) { focus.unhide() }
             if let layout = profile.layout(for: DisplayCache.shared.snapshot) {
                 await PowerController.shared.restore(layout)
             }
             guard !Task.isCancelled else { return }
             for app in apps where profile.hideApps.contains(app.bundleIdentifier ?? "") { app.hide() }
-            focus?.activate(options: [])
+            if let focus, !SafeModeController.shared.privateApp(focus) { focus.activate(options: []) }
         }
     }
 

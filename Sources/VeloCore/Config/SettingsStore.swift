@@ -270,15 +270,34 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
         set { privacyKeywords = newValue }
     }
 
+    private var hasDisplayShortcuts: Bool? = true
+
     fileprivate func migratingShortcuts() -> Self {
-        guard hasMeetingShortcuts == nil else { return self }
+        guard hasMeetingShortcuts == nil || hasDisplayShortcuts == nil else { return self }
         var copy = self
         let defaults = Self.defaultShortcuts()
-        for key in [ShortcutActionID.toggleSafeMode, .groupPreviousDisplay, .groupNextDisplay] {
+        var additions: [ShortcutActionID] = []
+        if hasMeetingShortcuts == nil {
+            additions += [.toggleSafeMode, .groupPreviousDisplay, .groupNextDisplay]
+            copy.hasMeetingShortcuts = true
+        }
+        if hasDisplayShortcuts == nil {
+            // Only relocate the old factory thirds. Never overwrite a custom chord.
+            let thirds: [(ShortcutActionID, ShortcutActionID)] = [
+                (.firstThird, .moveWindowDisplayLeft), (.centerThird, .moveWindowDisplayUp),
+                (.lastThird, .moveWindowDisplayRight)
+            ]
+            for (third, move) in thirds where copy.shortcuts[third.rawValue] == defaults[move.rawValue] {
+                copy.shortcuts[third.rawValue] = nil
+                additions.append(third)
+            }
+            additions += ShortcutActionID.displayShortcutActions
+            copy.hasDisplayShortcuts = true
+        }
+        for key in additions where !copy.disabledShortcuts.contains(key.rawValue) {
             if let value = defaults[key.rawValue], copy.shortcuts[key.rawValue] == nil,
                !copy.shortcuts.values.contains(value) { copy.shortcuts[key.rawValue] = value }
         }
-        copy.hasMeetingShortcuts = true
         return copy
     }
 
@@ -310,7 +329,7 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
 
     public var excludeFullscreen: Bool = true
     public var launchAtLogin: Bool = false
-    // Optional backing keeps pre-1.3 JSON fully decodable.
+    // Optional backing keeps pre-1.4 JSON fully decodable.
     private var displayShortcutsEnabledFlag: Bool?
     public var displayShortcutsEnabled: Bool {
         get { displayShortcutsEnabledFlag ?? true }

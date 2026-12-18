@@ -286,6 +286,7 @@ public final class WindowEngine {
     /// Resolve the active display from the focused window, falling back to pointer position.
     private func activeDisplay(in snapshot: DisplaySnapshot) async -> DisplayInfo? {
         if let focused = await AXExecutor.shared.run({ AXExecutor.shared.focusedWindow(displays: snapshot) }),
+           !SafeModeController.shared.protects(focused),
            let frame = focused.frame,
            let display = snapshot.display(for: frame) {
             return display
@@ -296,11 +297,11 @@ public final class WindowEngine {
 
     /// Standard visible windows across all displays, omitting excluded bundles and full-screen windows.
     private func standardVisibleWindows(in snapshot: DisplaySnapshot) async -> [WindowDescriptor] {
-        await AXExecutor.shared.run {
-            WindowIndex.shared.visibleWindows(displays: snapshot).filter { window in
-                window.state.isVisible && !window.state.isMinimized && !window.state.isFullscreen
-                    && !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID, in: .snapping)
-            }
+        let windows = await AXExecutor.shared.run { WindowIndex.shared.visibleWindows(displays: snapshot) }
+        return windows.filter { window in
+            window.state.isVisible && !window.state.isMinimized && !window.state.isFullscreen
+                && !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID, in: .snapping)
+                && !SafeModeController.shared.protects(window)
         }
     }
 
@@ -332,13 +333,10 @@ public final class WindowEngine {
               ) else { return }
 
         // Frontmost standard visible window on the destination display in front-to-back order.
-        let target = await AXExecutor.shared.run {
-            WindowIndex.shared.visibleWindows(displays: snap).first { window in
-                guard window.state.isVisible, !window.state.isMinimized,
-                      let frame = window.frame else { return false }
-                if let displayID = window.displayID { return displayID == destination.id }
-                return snap.display(for: frame)?.id == destination.id
-            }
+        let windows = await standardVisibleWindows(in: snap)
+        let target = windows.first { window in
+            guard let frame = window.frame else { return false }
+            return (window.displayID ?? snap.display(for: frame)?.id) == destination.id
         }
 
         if let target {

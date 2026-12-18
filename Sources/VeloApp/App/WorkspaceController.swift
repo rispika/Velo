@@ -36,6 +36,10 @@ final class WorkspaceController: ObservableObject {
         if let profile = WorkspaceProfile.next(after: active, in: profiles) { activate(profile.name) }
     }
 
+    func previous() {
+        if let profile = WorkspaceProfile.previous(after: active, in: profiles) { activate(profile.name) }
+    }
+
     func activate(_ name: String) {
         guard let profile = profiles.first(where: { $0.name == name }) else { return }
         switching?.cancel()

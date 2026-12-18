@@ -376,8 +376,19 @@ private struct ShortcutsSettingsView: View {
     ] + ShortcutActionID.extendedGroups + [
         ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad, .autoTileMaster, .tileWide, .tileLeft70, .tileRight70]),
         ("power.stash", [.stashLeft, .stashRight, .stashBottom, .peek]),
-        ("shortcuts.quickActions", [.toggleSafeMode, .nextWorkspace, .hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
+        ("shortcuts.quickActions", [.toggleSafeMode, .hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
     ]
+
+    private var displayMatches: [ShortcutActionID] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ShortcutActionID.displayShortcutActions }
+        if L10n.text("shortcuts.displayPerspective").localizedCaseInsensitiveContains(trimmed) {
+            return ShortcutActionID.displayShortcutActions
+        }
+        return ShortcutActionID.displayShortcutActions.filter {
+            $0.displayName.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -390,7 +401,10 @@ private struct ShortcutsSettingsView: View {
                 }
                 .alert(L10n.text("shortcuts.confirmReset"), isPresented: $confirmingReset) {
                     Button(L10n.text("shortcuts.reset"), role: .destructive) {
-                        viewModel.update { $0.shortcuts = VeloConfiguration.defaultShortcuts() }
+                        viewModel.update {
+                            $0.shortcuts = VeloConfiguration.defaultShortcuts()
+                            $0.disabledShortcuts = []
+                        }
                     }
                     Button(L10n.text("ring.cancel"), role: .cancel) {}
                 }
@@ -399,6 +413,51 @@ private struct ShortcutsSettingsView: View {
             .padding(10)
 
             List {
+                if !displayMatches.isEmpty {
+                    Section(L10n.text("shortcuts.displayPerspective")) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle(L10n.text("shortcuts.displayPerspective.enabled"),
+                                   isOn: storeBinding(\.displayShortcutsEnabled))
+                            Text(L10n.text("shortcuts.displayPerspective.enabled.hint"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle(L10n.text("shortcuts.displayPerspective.warpCursor"),
+                                   isOn: storeBinding(\.warpCursorOnDisplayFocus))
+                            Text(L10n.text("shortcuts.displayPerspective.warpCursor.hint"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(displayMatches) { action in
+                            HStack(spacing: 8) {
+                                Toggle("", isOn: Binding(
+                                    get: { viewModel.config.isShortcutIndividuallyEnabled(action) },
+                                    set: { enabled in
+                                        viewModel.update { $0.setShortcutEnabled(enabled, for: action) }
+                                    }
+                                ))
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .accessibilityLabel(L10n.format("shortcuts.actionEnabled", action.displayName))
+
+                                Text(action.displayName)
+                                if viewModel.failedShortcuts.contains(action) {
+                                    failedShortcutBadge
+                                }
+                                Spacer()
+                                ShortcutRecorderView(
+                                    action: action,
+                                    binding: viewModel.config.shortcuts[action.rawValue],
+                                    activeAction: $activeAction,
+                                    onChange: { newValue in
+                                        viewModel.update { $0.assignShortcut(newValue, to: action) }
+                                    }
+                                )
+                            }
+                            .disabled(!viewModel.config.displayShortcutsEnabled)
+                            .opacity(viewModel.config.displayShortcutsEnabled ? 1 : 0.55)
+                        }
+                    }
+                }
                 ForEach(Self.groups, id: \.titleKey) { group in
                     let matches = group.ids.filter {
                         query.isEmpty || $0.displayName.localizedCaseInsensitiveContains(query)

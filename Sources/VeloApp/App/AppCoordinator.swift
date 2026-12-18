@@ -240,6 +240,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             isReady: AXIsProcessTrusted(),
             safeModeEnabled: SafeModeController.shared.enabled,
             isRecordingShortcut: isRecordingShortcut,
+            displayShortcutsEnabled: cfg.displayShortcutsEnabled,
             edgeSnapEnabled: cfg.edgeSnapEnabled,
             snapIslandEnabled: cfg.snapIslandEnabled,
             aeroShakeEnabled: cfg.aeroShakeEnabled,

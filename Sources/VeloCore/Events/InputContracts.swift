@@ -82,6 +82,9 @@ public struct TapPolicy: Sendable, Equatable {
     public var safeModeEnabled: Bool
     public var isReady: Bool
     public var isRecordingShortcut: Bool
+    /// Master switch for multi-display / perspective Carbon shortcuts.
+    /// When false no display shortcuts are registered and the tap path stays transparent.
+    public var displayShortcutsEnabled = true
     public var edgeSnapEnabled: Bool
     public var snapIslandEnabled: Bool
     public var aeroShakeEnabled: Bool
@@ -123,6 +126,7 @@ public struct TapPolicy: Sendable, Equatable {
         isReady: Bool = true,
         safeModeEnabled: Bool = false,
         isRecordingShortcut: Bool = false,
+        displayShortcutsEnabled: Bool = true,
         edgeSnapEnabled: Bool = true,
         snapIslandEnabled: Bool = true,
         aeroShakeEnabled: Bool = true,
@@ -153,6 +157,7 @@ public struct TapPolicy: Sendable, Equatable {
         self.safeModeEnabled = safeModeEnabled
         self.isReady = isReady
         self.isRecordingShortcut = isRecordingShortcut
+        self.displayShortcutsEnabled = displayShortcutsEnabled
         self.edgeSnapEnabled = edgeSnapEnabled
         self.snapIslandEnabled = snapIslandEnabled
         self.aeroShakeEnabled = aeroShakeEnabled

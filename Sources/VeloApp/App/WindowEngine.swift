@@ -11,6 +11,7 @@ public final class WindowEngine {
     public var onMaximizeUndoAvailabilityChanged: (() -> Void)?
 
     private var maximizeUndoTimer: Timer?
+    private var cursorWarpTask: Task<Void, Never>?
 
     private init() {}
 
@@ -227,9 +228,11 @@ public final class WindowEngine {
         _ = await commit(plan: plan)
     }
 
-    /// Execute a global shortcut action (layouts, quick actions, multi-window auto-tile).
+    /// Execute a global shortcut action (layouts, quick actions, multi-window auto-tile,
+    /// physical multi-display window moves, batch screen migration, and perspective focus).
     public func executeShortcut(_ action: ShortcutActionID) {
         let cfg = SettingsStore.shared.config
+        guard cfg.shortcutEnabled(action) else { return }
         let cycle = cfg.subsequentCycleEnabled
 
         Task { @MainActor in
@@ -246,6 +249,14 @@ public final class WindowEngine {
             case .groupNextDisplay, .groupPreviousDisplay:
                 await SnapGroupController.shared.transferGroup(containing: nil, direction: action == .groupNextDisplay ? 1 : -1)
             case .nextWorkspace: WorkspaceController.shared.next()
+            case .previousWorkspace: WorkspaceController.shared.previous()
+            case .moveScreenWindowsDisplayLeft: await performMoveScreenWindows(direction: .left)
+            case .moveScreenWindowsDisplayRight: await performMoveScreenWindows(direction: .right)
+            case .swapDisplayWindows: await performSwapDisplayWindows()
+            case .focusDisplayLeft: await performFocusDisplay(direction: .left)
+            case .focusDisplayRight: await performFocusDisplay(direction: .right)
+            case .focusDisplayUp: await performFocusDisplay(direction: .up)
+            case .focusDisplayDown: await performFocusDisplay(direction: .down)
             case .stashLeft: await PowerController.shared.run(.stash(.left))
             case .stashRight: await PowerController.shared.run(.stash(.right))
             case .stashBottom: await PowerController.shared.run(.stash(.bottom))
@@ -266,6 +277,111 @@ public final class WindowEngine {
                     _ = await executeCommand(.quitApp(WindowIndex.shared.appInstance(for: front)))
                 }
             default: assertionFailure("Unmapped shortcut")
+            }
+        }
+    }
+
+    // MARK: - Multi-display window actions & perspective focus
+
+    /// Resolve the active display from the focused window, falling back to pointer position.
+    private func activeDisplay(in snapshot: DisplaySnapshot) async -> DisplayInfo? {
+        if let focused = await AXExecutor.shared.run({ AXExecutor.shared.focusedWindow(displays: snapshot) }),
+           let frame = focused.frame,
+           let display = snapshot.display(for: frame) {
+            return display
+        }
+        let pointer = ScreenGeometry.appKitToQuartz(NSEvent.mouseLocation, appKitFlipY: snapshot.appKitFlipY)
+        return snapshot.display(containing: pointer) ?? snapshot.primary
+    }
+
+    /// Standard visible windows across all displays, omitting excluded bundles and full-screen windows.
+    private func standardVisibleWindows(in snapshot: DisplaySnapshot) async -> [WindowDescriptor] {
+        await AXExecutor.shared.run {
+            WindowIndex.shared.visibleWindows(displays: snapshot).filter { window in
+                window.state.isVisible && !window.state.isMinimized && !window.state.isFullscreen
+                    && !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID, in: .snapping)
+            }
+        }
+    }
+
+    private func performMoveScreenWindows(direction: CardinalDirection) async {
+        let snap = displays
+        guard let current = await activeDisplay(in: snap) else { return }
+        let windows = await standardVisibleWindows(in: snap)
+        guard let plan = DisplayNavigation.planMoveScreenWindows(
+            windows, from: current.id, direction: direction, displays: snap
+        ) else { return }
+        _ = await commit(plan: plan)
+    }
+
+    private func performSwapDisplayWindows() async {
+        let snap = displays
+        guard snap.displays.count > 1, let current = await activeDisplay(in: snap) else { return }
+        let windows = await standardVisibleWindows(in: snap)
+        guard let plan = DisplayNavigation.planSwapWithNextDisplay(
+            windows, from: current.id, displays: snap
+        ) else { return }
+        _ = await commit(plan: plan)
+    }
+
+    private func performFocusDisplay(direction: CardinalDirection) async {
+        let snap = displays
+        guard let current = await activeDisplay(in: snap),
+              let destination = DisplayNavigation.adjacentDisplay(
+                from: current, in: snap.displays, direction: direction
+              ) else { return }
+
+        // Frontmost standard visible window on the destination display in front-to-back order.
+        let target = await AXExecutor.shared.run {
+            WindowIndex.shared.visibleWindows(displays: snap).first { window in
+                guard window.state.isVisible, !window.state.isMinimized,
+                      let frame = window.frame else { return false }
+                if let displayID = window.displayID { return displayID == destination.id }
+                return snap.display(for: frame)?.id == destination.id
+            }
+        }
+
+        if let target {
+            _ = await executeCommand(.focus(target.id))
+        }
+
+        guard SettingsStore.shared.config.warpCursorOnDisplayFocus else { return }
+        let focusPoint: CGPoint
+        if let frame = target?.frame, frame.width > 0, frame.height > 0 {
+            focusPoint = CGPoint(x: frame.midX, y: frame.midY)
+        } else {
+            focusPoint = CGPoint(x: destination.workArea.midX, y: destination.workArea.midY)
+        }
+        warpCursor(to: focusPoint, within: destination.bounds)
+    }
+
+    /// Gently glide the pointer to the focused window (or display center), clamped to the target display.
+    private func warpCursor(to point: CGPoint, within bounds: CGRect) {
+        let clamped = CGPoint(
+            x: ScreenGeometry.clamp(point.x, min: bounds.minX + 1, max: max(bounds.minX + 1, bounds.maxX - 1)),
+            y: ScreenGeometry.clamp(point.y, min: bounds.minY + 1, max: max(bounds.minY + 1, bounds.maxY - 1))
+        )
+        guard clamped.x.isFinite, clamped.y.isFinite else { return }
+        cursorWarpTask?.cancel()
+        let start = CGEvent(source: nil)?.location ?? clamped
+        if hypot(clamped.x - start.x, clamped.y - start.y) < 2 {
+            CGWarpMouseCursorPosition(clamped)
+            return
+        }
+        cursorWarpTask = Task { @MainActor in
+            let steps = 10
+            for step in 1...steps {
+                guard !Task.isCancelled else { return }
+                let t = Double(step) / Double(steps)
+                let eased = t * t * (3 - 2 * t)
+                let p = CGPoint(
+                    x: start.x + (clamped.x - start.x) * eased,
+                    y: start.y + (clamped.y - start.y) * eased
+                )
+                CGWarpMouseCursorPosition(p)
+                if step < steps {
+                    try? await Task.sleep(nanoseconds: 8_000_000)
+                }
             }
         }
     }

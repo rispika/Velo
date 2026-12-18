@@ -51,6 +51,11 @@ public struct WorkspaceProfile: Codable, Sendable, Equatable, Identifiable {
         guard let index = profiles.firstIndex(where: { $0.name == name }) else { return profiles.first }
         return profiles[(index + 1) % profiles.count]
     }
+
+    public static func previous(after name: String?, in profiles: [Self]) -> Self? {
+        guard let index = profiles.firstIndex(where: { $0.name == name }) else { return profiles.last }
+        return profiles[(index - 1 + profiles.count) % profiles.count]
+    }
 }
 
 public struct FocusMapping: Sendable {

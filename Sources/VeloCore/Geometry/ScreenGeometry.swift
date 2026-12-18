@@ -175,25 +175,12 @@ public struct DisplaySnapshot: Sendable, Equatable {
         return displays[next]
     }
 
-    /// Directional neighbor in Quartz global space (handles vertical stacks & side-by-side setups).
+    /// Directional neighbor in Quartz global space (handles vertical stacks, side-by-side
+    /// setups, and irregular L-shaped topologies via real projection overlap).
+    /// Returns `nil` for a single display or when no physically adjacent display exists in `direction`.
     public func neighbor(from currentID: CGDirectDisplayID, direction: CardinalDirection) -> DisplayInfo? {
-        guard let current = display(withID: currentID) else { return primary }
-        let origin = CGPoint(x: current.bounds.midX, y: current.bounds.midY)
-        let candidates = displays.filter { other in
-            guard other.id != current.id else { return false }
-            let c = CGPoint(x: other.bounds.midX, y: other.bounds.midY)
-            switch direction {
-            case .left:  return c.x < origin.x - 1
-            case .right: return c.x > origin.x + 1
-            case .up:    return c.y < origin.y - 1
-            case .down:  return c.y > origin.y + 1
-            }
-        }
-        return candidates.min { a, b in
-            let ca = CGPoint(x: a.bounds.midX, y: a.bounds.midY)
-            let cb = CGPoint(x: b.bounds.midX, y: b.bounds.midY)
-            return hypot(ca.x - origin.x, ca.y - origin.y) < hypot(cb.x - origin.x, cb.y - origin.y)
-        }
+        guard let current = display(withID: currentID) else { return nil }
+        return DisplayNavigation.adjacentDisplay(from: current, in: displays, direction: direction)
     }
 
     /// Returns true if another display sits directly below `display` at horizontal coordinate `x`.
@@ -296,37 +283,19 @@ public enum ScreenGeometry {
     }
 
     /// Transfer a window frame from `source` display to `destination` display,
-    /// preserving proportional placement and clamping cleanly inside `destination.workArea`.
+    /// preserving proportional position/size intent and clamping cleanly inside `destination.workArea`.
     public static func transferFrame(
         _ frame: CGRect,
         from source: DisplayInfo,
         to destination: DisplayInfo,
         preserveProportions: Bool = true
     ) -> CGRect {
-        let src = source.workArea
-        let dst = destination.workArea
-        guard src.width > 1, src.height > 1 else {
-            return CGRect(
-                x: dst.minX,
-                y: dst.minY,
-                width: min(frame.width, dst.width),
-                height: min(frame.height, dst.height)
-            )
-        }
-        let targetW: CGFloat
-        let targetH: CGFloat
-        if preserveProportions {
-            targetW = min(dst.width, max(240, (frame.width / src.width) * dst.width))
-            targetH = min(dst.height, max(180, (frame.height / src.height) * dst.height))
-        } else {
-            targetW = min(dst.width, frame.width)
-            targetH = min(dst.height, frame.height)
-        }
-        let rx = (frame.minX - src.minX) / src.width
-        let ry = (frame.minY - src.minY) / src.height
-        let x = clamp(dst.minX + rx * dst.width, min: dst.minX, max: dst.maxX - targetW)
-        let y = clamp(dst.minY + ry * dst.height, min: dst.minY, max: dst.maxY - targetH)
-        return CGRect(x: x.rounded(), y: y.rounded(), width: targetW.rounded(), height: targetH.rounded())
+        DisplayNavigation.mappedFrame(
+            frame,
+            from: source,
+            to: destination,
+            preserveProportions: preserveProportions
+        )
     }
 
     @inline(__always)

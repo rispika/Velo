@@ -27,8 +27,21 @@ public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifia
     case autoTileTwo, autoTileThree, autoTileQuad, autoTileMaster
     // Quick actions
     case hideAllWindows, hideOtherWindows, closeWindow, quitApp
+    // Multi-display window switching & perspective focus
+    case moveWindowDisplayLeft, moveWindowDisplayRight, moveWindowDisplayUp, moveWindowDisplayDown
+    case moveScreenWindowsDisplayLeft, moveScreenWindowsDisplayRight, swapDisplayWindows
+    case focusDisplayLeft, focusDisplayRight, focusDisplayUp, focusDisplayDown
+    case previousWorkspace
 
     public var id: String { rawValue }
+
+    /// All actions controlled by the multi-display & perspective shortcut master switch.
+    public static let displayShortcutActions: [ShortcutActionID] = [
+        .moveWindowDisplayLeft, .moveWindowDisplayRight, .moveWindowDisplayUp, .moveWindowDisplayDown,
+        .moveScreenWindowsDisplayLeft, .moveScreenWindowsDisplayRight, .swapDisplayWindows,
+        .focusDisplayLeft, .focusDisplayRight, .focusDisplayUp, .focusDisplayDown,
+        .previousWorkspace, .nextWorkspace,
+    ]
 
     public static let extendedGroups: [(titleKey: String, ids: [ShortcutActionID])] = [
         ("power.wide", [.left70, .right30, .left30, .right70, .centerHalf]),
@@ -71,6 +84,10 @@ public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifia
         case .restore: return .restore
         case .nextDisplay: return .moveDisplayOffset(1)
         case .previousDisplay: return .moveDisplayOffset(-1)
+        case .moveWindowDisplayLeft: return .moveDisplayDirection(.left)
+        case .moveWindowDisplayRight: return .moveDisplayDirection(.right)
+        case .moveWindowDisplayUp: return .moveDisplayDirection(.up)
+        case .moveWindowDisplayDown: return .moveDisplayDirection(.down)
         case .makeLarger: return .scale(delta: 40)
         case .makeSmaller: return .scale(delta: -40)
         case .moveLeft: return .moveBy(CGVector(dx: -10, dy: 0))
@@ -293,6 +310,23 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
 
     public var excludeFullscreen: Bool = true
     public var launchAtLogin: Bool = false
+    // Optional backing keeps pre-1.3 JSON fully decodable.
+    private var displayShortcutsEnabledFlag: Bool?
+    public var displayShortcutsEnabled: Bool {
+        get { displayShortcutsEnabledFlag ?? true }
+        set { displayShortcutsEnabledFlag = newValue }
+    }
+    private var warpCursorOnDisplayFocusFlag: Bool?
+    public var warpCursorOnDisplayFocus: Bool {
+        get { warpCursorOnDisplayFocusFlag ?? true }
+        set { warpCursorOnDisplayFocusFlag = newValue }
+    }
+    private var disabledShortcutsFlag: [String]?
+    /// Actions explicitly disabled by the user's per-shortcut switches.
+    public var disabledShortcuts: Set<String> {
+        get { Set(disabledShortcutsFlag ?? []) }
+        set { disabledShortcutsFlag = newValue.isEmpty ? nil : newValue.sorted() }
+    }
     public var hapticsEnabled: Bool = true
     public var showMenuBarIcon: Bool = true
     public var hasCompletedOnboarding: Bool = false
@@ -332,13 +366,38 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
         return copy
     }
 
+    /// Per-action switch state, independent of the global multi-display master switch.
+    public func isShortcutIndividuallyEnabled(_ action: ShortcutActionID) -> Bool {
+        if disabledShortcuts.contains(action.rawValue) { return false }
+        if [.stashLeft, .stashRight, .stashBottom, .peek].contains(action), !power.stash { return false }
+        return true
+    }
+
+    /// Effective enablement used by HotKeyCenter and conflict detection.
     public func shortcutEnabled(_ action: ShortcutActionID) -> Bool {
-        power.stash || ![.stashLeft, .stashRight, .stashBottom, .peek].contains(action)
+        guard isShortcutIndividuallyEnabled(action) else { return false }
+        if ShortcutActionID.displayShortcutActions.contains(action), !displayShortcutsEnabled { return false }
+        return true
+    }
+
+    public mutating func setShortcutEnabled(_ enabled: Bool, for action: ShortcutActionID) {
+        if enabled {
+            disabledShortcuts.remove(action.rawValue)
+            if shortcuts[action.rawValue] == nil,
+               let fallback = Self.defaultShortcuts()[action.rawValue] {
+                assignShortcut(fallback, to: action)
+            }
+        } else {
+            disabledShortcuts.insert(action.rawValue)
+        }
     }
 
     public mutating func assignShortcut(_ binding: ShortcutBinding?, to action: ShortcutActionID) {
         if let binding {
             shortcuts = shortcuts.filter { $0.value != binding }
+            disabledShortcuts.remove(action.rawValue)
+        } else {
+            disabledShortcuts.insert(action.rawValue)
         }
         shortcuts[action.rawValue] = binding
     }
@@ -365,9 +424,10 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
             ShortcutActionID.maximize.rawValue:          ShortcutBinding(keyCode: 0x7E, modifiers: ctrlOpt),
             ShortcutActionID.center.rawValue:            ShortcutBinding(keyCode: 0x7D, modifiers: ctrlOpt),
             ShortcutActionID.restore.rawValue:           ShortcutBinding(keyCode: 0x33, modifiers: ctrlOpt),
-            ShortcutActionID.firstThird.rawValue:        ShortcutBinding(keyCode: 0x7B, modifiers: ctrlOptShift),
-            ShortcutActionID.centerThird.rawValue:       ShortcutBinding(keyCode: 0x7E, modifiers: ctrlOptShift),
-            ShortcutActionID.lastThird.rawValue:         ShortcutBinding(keyCode: 0x7C, modifiers: ctrlOptShift),
+            // Thirds use number keys so ⇧⌃⌥ + arrow directions stay free for cross-display moves.
+            ShortcutActionID.firstThird.rawValue:        ShortcutBinding(keyCode: 0x12, modifiers: ctrlOptShift),
+            ShortcutActionID.centerThird.rawValue:       ShortcutBinding(keyCode: 0x13, modifiers: ctrlOptShift),
+            ShortcutActionID.lastThird.rawValue:         ShortcutBinding(keyCode: 0x14, modifiers: ctrlOptShift),
             ShortcutActionID.topLeftQuarter.rawValue:    ShortcutBinding(keyCode: 0x7B, modifiers: optCmd),
             ShortcutActionID.topRightQuarter.rawValue:   ShortcutBinding(keyCode: 0x7E, modifiers: optCmd),
             ShortcutActionID.bottomLeftQuarter.rawValue: ShortcutBinding(keyCode: 0x7D, modifiers: optCmd),
@@ -380,6 +440,23 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
             ShortcutActionID.autoTileThree.rawValue:     ShortcutBinding(keyCode: 0x14, modifiers: ctrlOptCmd),
             ShortcutActionID.autoTileQuad.rawValue:      ShortcutBinding(keyCode: 0x15, modifiers: ctrlOptCmd),
             ShortcutActionID.hideAllWindows.rawValue:    ShortcutBinding(keyCode: 0x04, modifiers: ctrlOptCmd),
+            // Multi-display window moves: ⇧⌃⌥ + arrows
+            ShortcutActionID.moveWindowDisplayLeft.rawValue:  ShortcutBinding(keyCode: 0x7B, modifiers: ctrlOptShift),
+            ShortcutActionID.moveWindowDisplayRight.rawValue: ShortcutBinding(keyCode: 0x7C, modifiers: ctrlOptShift),
+            ShortcutActionID.moveWindowDisplayUp.rawValue:    ShortcutBinding(keyCode: 0x7E, modifiers: ctrlOptShift),
+            ShortcutActionID.moveWindowDisplayDown.rawValue:  ShortcutBinding(keyCode: 0x7D, modifiers: ctrlOptShift),
+            // Whole-screen batch migration & swap
+            ShortcutActionID.moveScreenWindowsDisplayLeft.rawValue:  ShortcutBinding(keyCode: 0x21, modifiers: ctrlOptShift),
+            ShortcutActionID.moveScreenWindowsDisplayRight.rawValue: ShortcutBinding(keyCode: 0x1E, modifiers: ctrlOptShift),
+            ShortcutActionID.swapDisplayWindows.rawValue:            ShortcutBinding(keyCode: 0x01, modifiers: ctrlOptShift),
+            // Perspective focus switching (moves focus/cursor, never windows)
+            ShortcutActionID.focusDisplayLeft.rawValue:  ShortcutBinding(keyCode: 0x7B, modifiers: [.option, .command, .shift]),
+            ShortcutActionID.focusDisplayRight.rawValue: ShortcutBinding(keyCode: 0x7C, modifiers: [.option, .command, .shift]),
+            ShortcutActionID.focusDisplayUp.rawValue:    ShortcutBinding(keyCode: 0x7E, modifiers: [.option, .command, .shift]),
+            ShortcutActionID.focusDisplayDown.rawValue:  ShortcutBinding(keyCode: 0x7D, modifiers: [.option, .command, .shift]),
+            // Workspace perspective cycling
+            ShortcutActionID.previousWorkspace.rawValue: ShortcutBinding(keyCode: 0x21, modifiers: ctrlOptCmd),
+            ShortcutActionID.nextWorkspace.rawValue:     ShortcutBinding(keyCode: 0x1E, modifiers: ctrlOptCmd),
         ]
     }
 }

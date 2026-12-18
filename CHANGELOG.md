@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-18
+
+- Added Meeting Safe Mode, private window stashing and masked previews, optional meeting detection and presentation presets.
+- Added group stash and display transfer, plus drag-to-snap from Dock and Command-Tab previews.
+- Added safe and present URL routes and CLI commands.
+
 ## [1.2.4] - 2026-12-18
 
 ### Changed

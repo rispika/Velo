@@ -87,3 +87,79 @@ public struct SnapGroups: Sendable {
         }
     }
 }
+
+/// Shared with crash recovery. Both metadata fields are absent in pre-1.3 records.
+public struct StashRecord: Codable, Sendable, Equatable {
+    public let owner: AppInstanceID
+    public let id: WindowID
+    public let original: CGRect
+    public let screen: String
+    public let edge: StashEdge
+    public let strip: CGRect
+    public let groupID: String?
+    public let safeModeProtected: Bool?
+
+    public init?(window: WindowDescriptor, edge: StashEdge, display: DisplayInfo,
+                 displays: DisplaySnapshot, groupID: String? = nil, protected: Bool = false) {
+        guard window.cgID != nil, !window.state.isFullscreen, !window.state.isMinimized,
+              let frame = window.frame, !frame.isEmpty, !display.workArea.isEmpty else { return nil }
+        let tucked = edge.tucked(frame, in: display.workArea)
+        guard !displays.displays.contains(where: { $0.id != display.id && $0.bounds.intersects(tucked) })
+        else { return nil }
+        owner = window.owner
+        id = window.id
+        original = frame
+        screen = display.uuid
+        self.edge = edge
+        strip = tucked.intersection(display.workArea)
+        self.groupID = groupID
+        safeModeProtected = protected
+    }
+}
+
+extension SnapGroup {
+    public var id: String {
+        members.map { "\($0.id.rawValue)-\($0.owner.launchEpochMS)" }.sorted().joined(separator: "/")
+    }
+
+    public func planDisplayTransfer(from source: DisplayInfo, to target: DisplayInfo,
+                                    gap: CGFloat, generation: UInt64 = 0) -> PlacementPlan? {
+        let a = source.workArea, b = target.workArea
+        guard screen == source.uuid, target.id != source.id, !a.isEmpty, !b.isEmpty else { return nil }
+        // Undo insets before normalizing. Round each shared boundary once, then
+        // reapply the original gap in points, independent of display scale.
+        let frames = members.compactMap(\.frame)
+        func edge(_ v: CGFloat, horizontal: Bool, low: Bool) -> CGFloat {
+            let start = horizontal ? a.minX : a.minY
+            let size = horizontal ? a.width : a.height
+            if low && v <= start + gap + 3 { return 0 }
+            if !low && v >= start + size - gap - 3 { return 1 }
+            // AX can round the two sides differently, especially at a T junction.
+            // Collapse nearby opposing boundaries to a single shared center.
+            let lows = frames.map { horizontal ? $0.minX : $0.minY }
+            let highs = frames.map { horizontal ? $0.maxX : $0.maxY }
+            let tolerance = max(gap, 8) + 4
+            if let first = lows.filter({ abs($0 - v) <= tolerance }).min(),
+               let last = highs.filter({ abs($0 - v) <= tolerance }).max() {
+                return ((first + last) / 2 - start) / size
+            }
+            return (v - start + (low ? -gap : gap) / 2) / size
+        }
+        var placements: [WindowPlacement] = []
+        for member in members {
+            guard let f = member.frame else { return nil }
+            let x = edge(f.minX, horizontal: true, low: true), y = edge(f.minY, horizontal: false, low: true)
+            let norm = NormalizedRect(x: x, y: y, w: edge(f.maxX, horizontal: true, low: false) - x,
+                                      h: edge(f.maxY, horizontal: false, low: false) - y)
+            let left = (b.minX + norm.x * b.width).rounded() + (x == 0 ? gap : ceil(gap / 2))
+            let top = (b.minY + norm.y * b.height).rounded() + (y == 0 ? gap : ceil(gap / 2))
+            let right = (b.minX + norm.maxX * b.width).rounded() - (norm.maxX == 1 ? gap : floor(gap / 2))
+            let bottom = (b.minY + norm.maxY * b.height).rounded() - (norm.maxY == 1 ? gap : floor(gap / 2))
+            guard right - left >= 120, bottom - top >= 80 else { return nil }
+            placements.append(WindowPlacement(windowID: member.id,
+                targetFrame: CGRect(x: left, y: top, width: right - left, height: bottom - top),
+                targetDisplayID: target.id, recordHistory: true))
+        }
+        return PlacementPlan(generation: generation, placements: placements)
+    }
+}

@@ -102,6 +102,7 @@ public enum StashEdge: String, Codable, Sendable, CaseIterable {
 }
 
 public enum VeloRoute: Equatable, Sendable {
+    case safe(SafeModeAction), present(PresentationPreset)
     case workspace(String)
     case layout(LayoutID), tile(AutoTilePreset), stash(StashEdge), peek, save, restore
 
@@ -111,7 +112,13 @@ public enum VeloRoute: Equatable, Sendable {
               parts.port == nil, parts.query == nil, parts.fragment == nil,
               parts.percentEncodedPath.hasPrefix("/") else { return nil }
         let value = String(parts.percentEncodedPath.dropFirst())
-        switch parts.host {
+        switch parts.percentEncodedHost {
+        case "safe":
+            guard let action = SafeModeAction(rawValue: value) else { return nil }
+            self = .safe(action)
+        case "present":
+            guard let preset = PresentationPreset(rawValue: value) else { return nil }
+            self = .present(preset)
         case "workspace":
             guard let name = value.removingPercentEncoding, WorkspaceProfile.valid(name) else { return nil }
             self = .workspace(name)

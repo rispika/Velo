@@ -62,6 +62,9 @@ public final class ThumbnailCache {
 
     public func purgeAll() {
         purgeGeneration &+= 1
+        lastContentRefresh = 0
+        activeRefreshTask?.cancel()
+        activeRefreshTask = nil
         entries.removeAll()
         lruKeys.removeAll()
         totalBytes = 0
@@ -97,7 +100,7 @@ public final class ThumbnailCache {
         prewarm: Bool = false
     ) async -> NSImage {
         let fallbackIcon = fallbackIcon ?? appIcon(for: descriptor.owner.pid)
-        guard let cgID = descriptor.cgID, cgID != 0 else { return fallbackIcon }
+        guard !SafeModeController.shared.protects(descriptor), let cgID = descriptor.cgID, cgID != 0 else { return fallbackIcon }
 
         let key = bucketKey(cgWindowID: cgID, size: targetSize)
         let now = ProcessInfo.processInfo.systemUptime
@@ -143,7 +146,7 @@ public final class ThumbnailCache {
                 if prewarm { prewarmCaptures += 1 }
                 store(predicted: prewarm, image: nsImage, bytes: bytes, for: key, now: ProcessInfo.processInfo.systemUptime)
             }
-            return nsImage
+            return purgeGeneration == startPurgeGen ? nsImage : fallbackIcon
         } catch {
             return entries[key]?.image ?? fallbackIcon
         }
@@ -188,9 +191,10 @@ public final class ThumbnailCache {
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.activeRefreshTask = nil }
+            defer { if !Task.isCancelled { self.activeRefreshTask = nil } }
             do {
                 let snapshot = try await Self.fetchShareableWindows()
+                guard !Task.isCancelled else { return }
                 self.cachedShareableWindows = snapshot.windows
                 self.lastContentRefresh = ProcessInfo.processInfo.systemUptime
             } catch {

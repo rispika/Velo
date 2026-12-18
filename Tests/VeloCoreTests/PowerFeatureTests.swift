@@ -171,7 +171,15 @@ final class PowerFeatureTests: XCTestCase {
         XCTAssertEqual(parse("velo://snapshot/restore"), .restore)
         XCTAssertEqual(parse("velo://stash/peek"), .peek)
         XCTAssertEqual(parse("velo://stash/bottom"), .stash(.bottom))
-        for invalid in ["http://tile/wide", "velo://layout/quitApp", "velo://stash/right/extra",
+        for action in [SafeModeAction.on, .off, .toggle] {
+            XCTAssertEqual(parse("velo://safe/\(action.rawValue)"), .safe(action))
+        }
+        for preset in PresentationPreset.allCases {
+            XCTAssertEqual(parse("velo://present/\(preset.rawValue)"), .present(preset))
+        }
+        for invalid in ["velo://%73afe/on", "velo://safe/yes", "velo://safe/%6Fn", "velo://safe/off?confirm", "velo://safe/on/",
+                        "velo://present/4k", "velo://present/1080p#x", "velo://user@present/900p",
+                        "http://tile/wide", "velo://layout/quitApp", "velo://stash/right/extra",
                         "velo://user@stash/left", "velo://snapshot/save?a", "velo://tile/%77ide"] {
             XCTAssertNil(parse(invalid))
         }

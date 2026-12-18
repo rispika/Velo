@@ -29,6 +29,13 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         setVisible(SettingsStore.shared.config.showMenuBarIcon)
     }
 
+    func updateIcon() {
+        let active = SafeModeController.shared.enabled
+        statusItem?.button?.image = NSImage(systemSymbolName: active ? "shield.lefthalf.filled" : "rectangle.split.2x2",
+                                            accessibilityDescription: active ? L10n.text("safe.enabled") : "Velo")
+        statusItem?.button?.image?.isTemplate = true
+    }
+
     public func setVisible(_ visible: Bool) {
         statusItem?.isVisible = visible
     }
@@ -41,6 +48,18 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         pendingActions.removeAll(keepingCapacity: true)
         let cfg = SettingsStore.shared.config
+
+        add(to: menu, L10n.text("safe.title"), state: SafeModeController.shared.enabled) {
+            SafeModeController.shared.set(.toggle)
+        }
+        let presets = NSMenu()
+        for preset in PresentationPreset.allCases {
+            add(to: presets, "\(preset.width) × \(preset.width * 9 / 16)") {
+                Task { if !(await SafeModeController.shared.present(preset)) { NSSound.beep() } }
+            }
+        }
+        menu.addItem(submenuItem(L10n.text("safe.present"), menu: presets))
+        menu.addItem(.separator())
 
         // MARK: Quick Snaps
         let snapMenu = NSMenu()
@@ -98,6 +117,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
             let stash = NSMenu()
             for action in [ShortcutActionID.stashLeft, .stashRight, .stashBottom, .peek] {
                 add(to: stash, action.displayName) { WindowEngine.shared.executeShortcut(action) }
+            }
+            if cfg.power.snapGroups {
+                stash.addItem(.separator())
+                for edge in StashEdge.allCases {
+                    add(to: stash, L10n.text("group.stash." + edge.rawValue)) {
+                        Task { await SnapGroupController.shared.stashGroup(edge: edge) }
+                    }
+                }
             }
             menu.addItem(submenuItem(L10n.text("power.stash"), menu: stash))
         }

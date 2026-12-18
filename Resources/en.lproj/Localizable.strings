@@ -378,3 +378,21 @@
 "workspace.cancel" = "Cancel editing";
 "shortcuts.confirmReset" = "Reset all shortcuts to their defaults?";
 "power.confirmDelete" = "Delete “%@”?";
+
+"safe.title" = "Meeting Safe Mode";
+"safe.enabled" = "Meeting Safe Mode is on";
+"safe.present" = "Presentation size";
+"safe.redacted" = "%@ (title hidden)";
+"safe.auto" = "Detect meetings using the default microphone and running apps";
+"safe.skip" = "List private apps last in Command-Tab Plus";
+"safe.hint" = "Hold Option to peek. Check the desktop before sharing. Some apps restrict window movement.";
+"safe.apps" = "Private app bundle ID";
+"safe.keywords" = "Window title keyword";
+"shortcut.toggleSafeMode" = "Toggle Meeting Safe Mode";
+"shortcut.groupNextDisplay" = "Move group to next display";
+"shortcut.groupPreviousDisplay" = "Move group to previous display";
+"group.stash.left" = "Stash group on left edge";
+"group.stash.right" = "Stash group on right edge";
+"group.stash.bottom" = "Stash group on bottom edge";
+"group.drag" = "Drag to a side or corner to tile, or to the center to maximize.";
+"group.ring" = "Group →  ⇧ ←";

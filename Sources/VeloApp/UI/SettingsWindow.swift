@@ -371,12 +371,12 @@ private struct ShortcutsSettingsView: View {
         ("shortcuts.zones", [
             .firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds,
             .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
-            .nextDisplay, .previousDisplay, .makeLarger, .makeSmaller,
+            .nextDisplay, .previousDisplay, .groupNextDisplay, .groupPreviousDisplay, .makeLarger, .makeSmaller,
         ]),
     ] + ShortcutActionID.extendedGroups + [
         ("shortcuts.tiling", [.autoTileTwo, .autoTileThree, .autoTileQuad, .autoTileMaster, .tileWide, .tileLeft70, .tileRight70]),
         ("power.stash", [.stashLeft, .stashRight, .stashBottom, .peek]),
-        ("shortcuts.quickActions", [.nextWorkspace, .hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
+        ("shortcuts.quickActions", [.toggleSafeMode, .nextWorkspace, .hideAllWindows, .hideOtherWindows, .closeWindow, .quitApp]),
     ]
 
     var body: some View {
@@ -449,6 +449,7 @@ private struct SnappingSettingsView: View {
 
     var body: some View {
         Form {
+            SafeModeSettings(viewModel: viewModel)
             NativeTilingWarning()
             Section(L10n.text("snapping.title")) {
                 boolToggle(L10n.text("snapping.edge"), \.edgeSnapEnabled,
@@ -1048,6 +1049,48 @@ private struct DiagnosticsSettingsView: View {
     private func openPrivacyPane(_ anchor: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct SafeModeSettings: View {
+    @ObservedObject var viewModel: SettingsViewModel
+    @ObservedObject private var safe = SafeModeController.shared
+    @State private var bundle = ""
+    @State private var keyword = ""
+
+    var body: some View {
+        Section(L10n.text("safe.title")) {
+            Toggle(L10n.text("safe.title"), isOn: Binding(
+                get: { safe.enabled }, set: { safe.set($0 ? .on : .off) }))
+            Toggle(L10n.text("safe.auto"), isOn: storeBinding(\.safeModeAutoDetect))
+            Toggle(L10n.text("safe.skip"), isOn: storeBinding(\.safeModeSkipPrivacyInSwitcher))
+            Text(L10n.text("safe.hint")).font(.caption).foregroundStyle(.secondary)
+            editor("safe.apps", \.safeModePrivacyBundleIDs, $bundle)
+            editor("safe.keywords", \.safeModePrivacyTitleKeywords, $keyword)
+        }
+    }
+
+    @ViewBuilder
+    private func editor(_ key: String, _ path: WritableKeyPath<VeloConfiguration, [String]>,
+                        _ input: Binding<String>) -> some View {
+        let value = input.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack {
+            TextField(L10n.text(key), text: input)
+            Button {
+                viewModel.update { $0[keyPath: path].append(value) }
+                input.wrappedValue = ""
+            } label: { Image(systemName: "plus") }
+            .disabled(value.isEmpty || viewModel.config[keyPath: path].contains(value))
+        }
+        ForEach(viewModel.config[keyPath: path], id: \.self) { entry in
+            HStack {
+                Text(entry)
+                Spacer()
+                Button {
+                    viewModel.update { $0[keyPath: path].removeAll { $0 == entry } }
+                } label: { Image(systemName: "minus") }
+            }
         }
     }
 }

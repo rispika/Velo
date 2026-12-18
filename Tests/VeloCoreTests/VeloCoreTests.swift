@@ -832,13 +832,17 @@ final class VeloCoreTests: XCTestCase {
     // MARK: - Full Concrete Hot-Path Benchmark (TripleBuffer read + EventRouter + Telemetry)
 
     func testFullConcreteCallbackHotPathUnder5Microseconds() {
+        benchmarkCallback(safeMode: false)
+    }
+
+    func benchmarkCallback(safeMode: Bool) {
         let snap = makeDualDisplayFixture()
         let guards = DockLockPolicy.buildGuards(
             snapshot: snap, lockedDisplayUUID: "UUID-RIGHT",
             enabled: true, prerequisitesMet: true, suspendedForFullscreen: false
         )
         let policyBox = TripleBuffer<TapPolicy>(initial: TapPolicy(
-            generation: 1, isReady: true,
+            generation: 1, isReady: true, safeModeEnabled: safeMode,
             dockPreviewEnabled: true, dockLockEnabled: true,
             dockRevealGuards: guards,
             dockHoverBounds: [CGRect(x: 0, y: 1010, width: 1920, height: 70)]
@@ -864,7 +868,7 @@ final class VeloCoreTests: XCTestCase {
         }
         let elapsedNS = DispatchTime.now().uptimeNanoseconds &- t0
         let avgMicros = Double(elapsedNS) / Double(iterations) / 1000.0
-        print("[BENCH] Full concrete callback (TripleBuffer+Router+Telemetry) avg = \(String(format: "%.3f", avgMicros)) µs over \(iterations) events")
+        print("[BENCH] safeMode=\(safeMode) Full concrete callback (TripleBuffer+Router+Telemetry) avg = \(String(format: "%.3f", avgMicros)) µs over \(iterations) events")
         XCTAssertLessThan(avgMicros, 5.0)
     }
 }

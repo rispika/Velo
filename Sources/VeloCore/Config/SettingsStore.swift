@@ -4,7 +4,7 @@ import Foundation
 /// Action bound to a global keyboard shortcut (covers all layouts + quick actions + auto-tile).
 public enum ShortcutActionID: String, CaseIterable, Sendable, Codable, Identifiable {
     case left70, right30, left30, right70
-    case nextWorkspace
+    case nextWorkspace, toggleSafeMode, groupNextDisplay, groupPreviousDisplay
     case stashLeft, stashRight, stashBottom, peek
     case tileWide, tileLeft70, tileRight70
     // Core layouts
@@ -230,6 +230,41 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
     public var dockLockEnabled: Bool = false
     public var dockLockDisplayUUID: String? = nil
     // Optional storage keeps pre-Wave 2 JSON decodable.
+    private var autoDetectFlag: Bool?
+    private var skipPrivacyFlag: Bool?
+    private var privacyIDs: [String]?
+    private var privacyKeywords: [String]?
+    private var hasMeetingShortcuts: Bool? = true
+
+    public var safeModeAutoDetect: Bool {
+        get { autoDetectFlag ?? false }
+        set { autoDetectFlag = newValue }
+    }
+    public var safeModeSkipPrivacyInSwitcher: Bool {
+        get { skipPrivacyFlag ?? true }
+        set { skipPrivacyFlag = newValue }
+    }
+    public var safeModePrivacyBundleIDs: [String] {
+        get { privacyIDs ?? SafeModePolicy.recommended }
+        set { privacyIDs = newValue }
+    }
+    public var safeModePrivacyTitleKeywords: [String] {
+        get { privacyKeywords ?? [] }
+        set { privacyKeywords = newValue }
+    }
+
+    fileprivate func migratingShortcuts() -> Self {
+        guard hasMeetingShortcuts == nil else { return self }
+        var copy = self
+        let defaults = Self.defaultShortcuts()
+        for key in [ShortcutActionID.toggleSafeMode, .groupPreviousDisplay, .groupNextDisplay] {
+            if let value = defaults[key.rawValue], copy.shortcuts[key.rawValue] == nil,
+               !copy.shortcuts.values.contains(value) { copy.shortcuts[key.rawValue] = value }
+        }
+        copy.hasMeetingShortcuts = true
+        return copy
+    }
+
     private var powerOptions: PowerOptions?
     public var power: PowerOptions {
         get { powerOptions ?? PowerOptions() }
@@ -318,6 +353,9 @@ public struct VeloConfiguration: Sendable, Codable, Equatable {
         let optCmd: InputModifiers = [.option, .command]
         let ctrlOptCmd: InputModifiers = [.control, .option, .command]
         return [
+            ShortcutActionID.toggleSafeMode.rawValue: ShortcutBinding(keyCode: 0x23, modifiers: ctrlOptShift),
+            ShortcutActionID.groupNextDisplay.rawValue: ShortcutBinding(keyCode: 0x7C, modifiers: [.control, .option, .command, .shift]),
+            ShortcutActionID.groupPreviousDisplay.rawValue: ShortcutBinding(keyCode: 0x7B, modifiers: [.control, .option, .command, .shift]),
             ShortcutActionID.stashLeft.rawValue: ShortcutBinding(keyCode: 0x7B, modifiers: [.control, .command, .shift]),
             ShortcutActionID.stashRight.rawValue: ShortcutBinding(keyCode: 0x7C, modifiers: [.control, .command, .shift]),
             ShortcutActionID.stashBottom.rawValue: ShortcutBinding(keyCode: 0x7D, modifiers: [.control, .command, .shift]),
@@ -374,7 +412,7 @@ public final class SettingsStore: @unchecked Sendable {
         let initial: VeloConfiguration
         if let data = defaults.data(forKey: defaultsKey),
            let decoded = try? JSONDecoder().decode(VeloConfiguration.self, from: data) {
-            initial = decoded
+            initial = decoded.migratingShortcuts()
         } else {
             initial = VeloConfiguration()
         }
@@ -428,7 +466,7 @@ public final class SettingsStore: @unchecked Sendable {
 
     public func importJSON(_ data: Data) throws {
         let decoded = try JSONDecoder().decode(VeloConfiguration.self, from: data)
-        let imported = decoded.sanitized()
+        let imported = decoded.sanitized().migratingShortcuts()
         update { config in
             let completed = config.hasCompletedOnboarding
             config = imported

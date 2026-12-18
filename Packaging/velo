@@ -1,11 +1,13 @@
 #!/bin/sh
 set -eu
 usage() {
-    echo "usage: velo layout ID | tile PRESET | snapshot save|restore | stash left|right|bottom|peek" >&2
+    echo "usage: velo layout ID | tile PRESET | snapshot save|restore | stash left|right|bottom|peek | safe on|off|toggle | present 1080p|720p|900p" >&2
     exit 64
 }
 [ "$#" -eq 2 ] || usage
 case "$1" in
+    safe) case "$2" in on|off|toggle) ;; *) usage ;; esac ;;
+    present) case "$2" in 1080p|720p|900p) ;; *) usage ;; esac ;;
     layout|tile|snapshot|stash) ;;
     *) usage ;;
 esac

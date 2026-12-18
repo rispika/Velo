@@ -19,6 +19,16 @@ Velo 在同一个原生 macOS 进程内提供分屏、TrackFlow 手势、程序�
 
 ## 功能特性
 
+### 会议防社死模式
+
+用 **⌃⌥⇧P** 或菜单栏开关启用。在「分屏与悬浮岛」中增删隐私应用 Bundle ID 和不区分大小写的标题关键词。Velo 会尝试收纳当前可见的隐私窗口，遮挡预览和标题，并默认在 Command-Tab Plus 中后置隐私应用。按住 **Option** 可查看收纳条，退出时自动恢复本次收纳的窗口。
+
+自动感应默认关闭。开启后每两秒检查会议应用和默认输入设备占用情况。手动开启后需手动关闭。静音会议可能漏判，其他录音也可能触发。共享前请检查桌面，尤其是新开、全屏、已排除或限制移动的窗口。Velo 无法遮挡其他应用内部及边缘露出部分的内容。
+
+启用边缘收纳后，通过预览卡右键菜单或菜单栏整组收纳。用 **⌃⌥⇧⌘←/→** 整组跨屏，也可用快捷环的跨屏扇区，按住 Shift 移至上一屏。把 Dock 或 Command-Tab 窗口卡拖到边缘或角落可与相邻窗口分屏成组，拖到中央最大化。
+
+演示画幅以屏幕点为单位，按 16:9 居中并等比缩小以适配小屏。仅打开可信链接，支持 `velo://safe/on`、`velo://safe/off`、`velo://safe/toggle`、`velo://present/1080p`、`velo://present/720p`、`velo://present/900p`。
+
 ### 窗口吸附与布局
 
 - **54 种平铺布局**——半屏、三分、四分、六分、八分以及 3×3 九宫格，全部由统一的缝隙宽度模型解析（`SnapLayout.swift`）。
@@ -77,6 +87,8 @@ open -g 'velo://snapshot/save'
 open -g 'velo://snapshot/restore'
 open -g 'velo://stash/left'
 Packaging/velo stash peek
+Packaging/velo safe toggle
+Packaging/velo present 1080p
 Packaging/velo tile right70
 Packaging/velo layout centerHalf
 ```

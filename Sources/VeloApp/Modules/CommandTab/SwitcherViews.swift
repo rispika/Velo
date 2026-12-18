@@ -119,6 +119,7 @@ class ClickableView: NSView {
 }
 
 final class SwitcherAppCell: ClickableView {
+    private let lock = NSImageView()
     private let icon = NSImageView()
     private let indicator = NSImageView()
     private let count = SwitcherStyle.label("", size: 10, weight: .semibold)
@@ -141,8 +142,13 @@ final class SwitcherAppCell: ClickableView {
             }
             count.alignment = .center
             SwitcherStyle.surface(count, color: .init(white: 0.21, alpha: 1), radius: 7)
-            subviews = [icon, indicator, name, count]
+            lock.frame = NSRect(x: 47, y: 31, width: 18, height: 18)
+            lock.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: L10n.text("safe.title"))
+            lock.contentTintColor = .white
+            SwitcherStyle.surface(lock, color: .darkGray, radius: 9)
+            subviews = [icon, indicator, name, count, lock]
         }
+        lock.isHidden = !state.protected
         icon.alphaValue = state.iconOpacity
         let hidden = state.status == .hidden
         toolTip = name.stringValue + (hidden ? " · " + L10n.text("switcher.hidden") : "")
@@ -167,6 +173,15 @@ final class SwitcherAppCell: ClickableView {
 
 final class WindowCardView: ClickableView {
     let imageView = NSImageView()
+    var descriptor: WindowDescriptor?
+
+    override func mouseDown(with event: NSEvent) { PreviewDrag.shared.begin() }
+    override func mouseDragged(with event: NSEvent) {
+        if let descriptor { PreviewDrag.shared.move(descriptor) }
+    }
+    override func mouseUp(with event: NSEvent) {
+        if let descriptor { PreviewDrag.shared.end(descriptor) { onClick?() } }
+    }
 
     func configure(caption: SwitcherCaption, digit: Int?, hero: Bool, width: CGFloat,
                    group: String, minimized: Bool, pixel: CGFloat) {

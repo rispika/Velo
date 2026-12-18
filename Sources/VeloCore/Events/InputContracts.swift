@@ -79,6 +79,7 @@ public struct InputSample: Sendable, Equatable {
 /// Generation-tagged policy snapshot published by MainActor into TripleBuffer for lock-free tap reads.
 public struct TapPolicy: Sendable, Equatable {
     public var generation: UInt64
+    public var safeModeEnabled: Bool
     public var isReady: Bool
     public var isRecordingShortcut: Bool
     public var edgeSnapEnabled: Bool
@@ -120,6 +121,7 @@ public struct TapPolicy: Sendable, Equatable {
     public init(
         generation: UInt64 = 0,
         isReady: Bool = true,
+        safeModeEnabled: Bool = false,
         isRecordingShortcut: Bool = false,
         edgeSnapEnabled: Bool = true,
         snapIslandEnabled: Bool = true,
@@ -148,6 +150,7 @@ public struct TapPolicy: Sendable, Equatable {
         dockHoverBounds: [CGRect] = []
     ) {
         self.generation = generation
+        self.safeModeEnabled = safeModeEnabled
         self.isReady = isReady
         self.isRecordingShortcut = isRecordingShortcut
         self.edgeSnapEnabled = edgeSnapEnabled

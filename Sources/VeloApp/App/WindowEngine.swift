@@ -59,9 +59,26 @@ public final class WindowEngine {
 
     /// Apply a pre-planned `PlacementPlan` off-main via per-PID striped `AXExecutor` and commit verified history.
     @discardableResult
-    public func commit(plan: PlacementPlan, byDivider: Bool = false) async -> Bool {
+    public func commit(plan: PlacementPlan, byDivider: Bool = false, requireAll: Bool = false) async -> Bool {
+        if SafeModeController.shared.enabled && plan.placements.contains(where: {
+            PowerController.shared.isProtected($0.windowID)
+        }) { return false }
         let verified = await AXExecutor.shared.applyAsync(plan: plan)
         guard !verified.isEmpty else { return false }
+        if requireAll && (verified.count != plan.placements.count || verified.contains(where: { result in
+            guard let target = plan.placements.first(where: { $0.windowID == result.0 })?.targetFrame else { return true }
+            let actual = result.2
+            return abs(actual.minX - target.minX) > 3 || abs(actual.minY - target.minY) > 3 ||
+                abs(actual.width - target.width) > 3 || abs(actual.height - target.height) > 3
+        })) {
+            let rollback = verified.map { id, frame, _, _ in
+                WindowPlacement(windowID: id, targetFrame: frame, targetDisplayID: displays.display(for: frame)?.id
+                    ?? displays.primaryID, recordHistory: false)
+            }
+            _ = await AXExecutor.shared.applyAsync(plan: PlacementPlan(generation: displays.generation, placements: rollback))
+            SnapGroupController.shared.placed(Set(verified.map { $0.0 }), byDivider: false)
+            return false
+        }
         SnapGroupController.shared.placed(Set(verified.map { $0.0 }), byDivider: byDivider)
         let now = ProcessInfo.processInfo.systemUptime
         var maximized = false
@@ -101,7 +118,7 @@ public final class WindowEngine {
                 AXExecutor.shared.focusedWindow(displays: snap)
             }
         }
-        guard let win = resolvedTarget else { return false }
+        guard let win = resolvedTarget, !SafeModeController.shared.protects(win) else { return false }
         guard !SettingsStore.shared.isExcluded(bundleID: win.owner.bundleID, in: scope) else { return false }
         if SettingsStore.shared.config.excludeFullscreen && win.state.isFullscreen { return false }
 
@@ -225,6 +242,9 @@ public final class WindowEngine {
                 return
             }
             switch action {
+            case .toggleSafeMode: SafeModeController.shared.set(.toggle)
+            case .groupNextDisplay, .groupPreviousDisplay:
+                await SnapGroupController.shared.transferGroup(containing: nil, direction: action == .groupNextDisplay ? 1 : -1)
             case .nextWorkspace: WorkspaceController.shared.next()
             case .stashLeft: await PowerController.shared.run(.stash(.left))
             case .stashRight: await PowerController.shared.run(.stash(.right))
@@ -257,13 +277,12 @@ public final class WindowEngine {
         let visible = await AXExecutor.shared.run {
             WindowIndex.shared.visibleWindows(displays: snap)
         }
-        guard let lead = visible.first,
+        let eligible = visible.filter { !PowerController.shared.isStashed($0.id) &&
+            !SafeModeController.shared.protects($0) && !$0.state.isFullscreen &&
+            !SettingsStore.shared.isExcluded(bundleID: $0.owner.bundleID, in: .snapping) }
+        guard let lead = eligible.first,
               let displayID = lead.displayID ?? snap.primary?.id else { return false }
-        let onDisplay = visible.filter {
-            $0.displayID == displayID
-                && !SettingsStore.shared.isExcluded(bundleID: $0.owner.bundleID, in: .snapping)
-                && !$0.state.isFullscreen
-        }
+        let onDisplay = eligible.filter { $0.displayID == displayID }
         guard let plan = SnapPlanner.plan(
             action: .autoTile(preset, windows: onDisplay),
             target: lead,

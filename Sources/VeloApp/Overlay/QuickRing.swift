@@ -94,7 +94,9 @@ final class QuickRing {
     private func highlight(_ next: RingSector?) {
         guard next != selection else { return }
         if let next {
-            if case .layout(let id, _) = next.action { caption.stringValue = L10n.text("layout." + id.rawValue) }
+            if next == .nextDisplay, let target, SnapGroupController.shared.group(for: target.id) != nil {
+                caption.stringValue = L10n.text("group.ring")
+            } else if case .layout(let id, _) = next.action { caption.stringValue = L10n.text("layout." + id.rawValue) }
             else { caption.stringValue = L10n.text("hud.nextDisplay") }
         } else { caption.stringValue = L10n.text("ring.cancel") }
         selection = next
@@ -115,7 +117,12 @@ final class QuickRing {
         self.target = nil
         guard let point, point != origin, let sector = RingSector.select(from: center, to: point) else { return }
         Task {
-            await WindowEngine.shared.execute(action: sector.action, on: target)
+            if sector == .nextDisplay, SnapGroupController.shared.group(for: target.id) != nil {
+                let direction = NSEvent.modifierFlags.contains(.shift) ? -1 : 1
+                await SnapGroupController.shared.transferGroup(containing: target.id, direction: direction)
+            } else {
+                await WindowEngine.shared.execute(action: sector.action, on: target)
+            }
         }
     }
 }

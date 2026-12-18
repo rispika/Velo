@@ -378,3 +378,21 @@
 "workspace.cancel" = "取消编辑";
 "shortcuts.confirmReset" = "将所有快捷键恢复为默认设置？";
 "power.confirmDelete" = "删除“%@”？";
+
+"safe.title" = "防社死模式";
+"safe.enabled" = "防社死模式已开启";
+"safe.present" = "演示画幅";
+"safe.redacted" = "%@（标题已脱敏）";
+"safe.auto" = "根据默认麦克风和运行中的应用自动感应会议";
+"safe.skip" = "在 Command-Tab Plus 中后置隐私应用";
+"safe.hint" = "按住 Option 可查看隐私收纳条。部分应用会限制窗口移动，共享前请检查桌面。";
+"safe.apps" = "隐私应用 Bundle ID";
+"safe.keywords" = "窗口标题关键词";
+"shortcut.toggleSafeMode" = "切换防社死模式";
+"shortcut.groupNextDisplay" = "整组移至下一显示器";
+"shortcut.groupPreviousDisplay" = "整组移至上一显示器";
+"group.stash.left" = "整组收纳到左边缘";
+"group.stash.right" = "整组收纳到右边缘";
+"group.stash.bottom" = "整组收纳到底边缘";
+"group.drag" = "拖到边缘或角落分屏，拖到中央最大化。";
+"group.ring" = "整组 →  ⇧ ←";

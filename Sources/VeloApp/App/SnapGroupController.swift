@@ -13,6 +13,38 @@ final class SnapGroupController: NSObject {
     private lazy var saved = (try? JSONDecoder().decode([DisplayProfile].self,
         from: UserDefaults.standard.data(forKey: key) ?? Data())) ?? []
 
+    func group(for id: WindowID) -> SnapGroup? { registry.group(for: id) }
+
+    private func currentGroup(_ id: WindowID?) async -> SnapGroup? {
+        let snapshot = DisplayCache.shared.snapshot
+        var target = id
+        if target == nil {
+            target = await AXExecutor.shared.run { AXExecutor.shared.focusedWindow(displays: snapshot)?.id }
+        }
+        await refresh()
+        guard let target else { return nil }
+        return registry.group(for: target)
+    }
+
+    func transferGroup(containing id: WindowID?, direction: Int) async {
+        guard let group = await currentGroup(id) else { NSSound.beep(); return }
+        let snapshot = DisplayCache.shared.snapshot
+        guard let source = snapshot.display(withUUID: group.screen),
+              let destination = snapshot.neighbor(from: source.id, offset: direction),
+              let plan = group.planDisplayTransfer(from: source, to: destination,
+                  gap: CGFloat(SettingsStore.shared.config.snapMargin), generation: snapshot.generation),
+              await WindowEngine.shared.commit(plan: plan, byDivider: true, requireAll: true) else { NSSound.beep(); return }
+    }
+
+    func stashGroup(containing id: WindowID? = nil, edge: StashEdge) async {
+        guard let group = await currentGroup(id),
+              let screen = DisplayCache.shared.snapshot.display(withUUID: group.screen),
+              await PowerController.shared.stashGroup(group.members, edge: edge, screen: screen, groupID: group.id)
+        else { NSSound.beep(); return }
+        revision &+= 1
+        registry.dissolve(group.members[0].id)
+    }
+
     func disable() {
         revision &+= 1
         monitor?.cancel()
@@ -114,9 +146,14 @@ final class SnapGroupController: NSObject {
     }
 
     func attach(to view: NSView, id: WindowID) {
+        view.toolTip = L10n.text("group.drag")
         guard let group = registry.group(for: id) else { return }
         let menu = NSMenu()
-        var keys = ["group.raise", "group.minimize", "group.dissolve"]
+        var keys = ["group.raise", "group.minimize", "group.dissolve",
+                    "shortcut.groupPreviousDisplay", "shortcut.groupNextDisplay"]
+        if SettingsStore.shared.config.power.stash {
+            keys += StashEdge.allCases.map { "group.stash." + $0.rawValue }
+        }
         if saved.contains(where: { group.restore($0, on: DisplayCache.shared.snapshot) != nil }) {
             keys.append("group.restore")
         }
@@ -126,7 +163,7 @@ final class SnapGroupController: NSObject {
             item.representedObject = (key, id, group)
         }
         view.menu = menu
-        view.toolTip = L10n.text("group.hint")
+        view.toolTip = L10n.text("group.hint") + "\n" + L10n.text("group.drag")
     }
 
     @objc private func performGroup(_ item: NSMenuItem) {
@@ -136,7 +173,13 @@ final class SnapGroupController: NSObject {
         Task {
             await refresh()
             guard let group = registry.group(for: id), group == expected else { return }
+            if let edge = StashEdge.allCases.first(where: { "group.stash." + $0.rawValue == action }) {
+                await stashGroup(containing: id, edge: edge)
+                return
+            }
             switch action {
+            case "shortcut.groupPreviousDisplay": await transferGroup(containing: id, direction: -1)
+            case "shortcut.groupNextDisplay": await transferGroup(containing: id, direction: 1)
             case "group.dissolve":
                 revision &+= 1
                 registry.dissolve(id)

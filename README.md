@@ -19,6 +19,16 @@ The Release microbenchmark checks a **mean below 5 µs** across 100,000 events. 
 
 ## Features
 
+### Meeting Safe Mode
+
+Press **⌃⌥⇧P** or use the menu bar. Under **Snapping & Island**, add or remove private app bundle IDs and case-insensitive title keywords. Velo tries to stash matching visible windows, masks their titles and previews, and puts private apps last in Command-Tab Plus by default. Hold **Option** to peek. Turning the mode off restores windows stashed automatically.
+
+Optional detection checks for a supported running meeting app and a busy default audio input every two seconds. Manual activation stays on until you turn it off. Detection can miss muted meetings or trigger during other recording. Check the desktop before sharing, especially for new, fullscreen, excluded or immovable windows. Velo cannot mask content inside another app or the visible edge strip.
+
+With Edge Stash enabled, use the preview context menu or menu bar to stash a whole group. Use **⌃⌥⇧⌘←/→** to move it between displays, or the Quick Ring display sector (Shift for previous). Drag a Dock or Command-Tab window card to a side or corner to tile with adjacent windows, or to the center to maximize.
+
+The presentation menu centers a 16:9 window in screen points and scales it down to fit. Trusted links support `velo://safe/on`, `velo://safe/off`, `velo://safe/toggle`, `velo://present/1080p`, `velo://present/720p`, `velo://present/900p`.
+
 ### Window Snapping & Layouts
 
 - **54 tiling layouts** — halves, thirds, fourths, sixths, eighths, and a 3×3 ninth grid, all resolved from a single shared seam-width model (`SnapLayout.swift`).
@@ -79,6 +89,8 @@ open -g 'velo://snapshot/save'
 open -g 'velo://snapshot/restore'
 open -g 'velo://stash/right'
 Packaging/velo stash peek
+Packaging/velo safe toggle
+Packaging/velo present 1080p
 Packaging/velo layout centerHalf
 Packaging/velo tile right70
 ```

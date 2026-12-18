@@ -90,6 +90,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
         // 6. Native MenuBar & Onboarding
         MenuBarController.shared.setup()
+        SafeModeController.shared.configure()
         MenuBarController.shared.setVisible(SettingsStore.shared.config.showMenuBarIcon)
         OnboardingWindowController.shared.showIfNeeded()
 
@@ -98,6 +99,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         let wnc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: SettingsStore.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                SafeModeController.shared.configure()
                 if !SettingsStore.shared.config.power.stash { PowerController.shared.recoverStashes() }
                 if !SettingsStore.shared.config.power.snapGroups { SnapGroupController.shared.disable() }
                 _ = HotKeyCenter.shared.reload()
@@ -236,6 +238,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         var policy = TapPolicy(
             generation: policyGeneration,
             isReady: AXIsProcessTrusted(),
+            safeModeEnabled: SafeModeController.shared.enabled,
             isRecordingShortcut: isRecordingShortcut,
             edgeSnapEnabled: cfg.edgeSnapEnabled,
             snapIslandEnabled: cfg.snapIslandEnabled,

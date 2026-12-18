@@ -75,9 +75,11 @@ public struct SwitcherAppState: Equatable, Sendable {
     public enum Status: Sendable { case hidden, active, running }
     public let status: Status
     public let countBadge: Int?
-    public var iconOpacity: CGFloat { status == .hidden ? 0.55 : 1 }
+    public let protected: Bool
+    public var iconOpacity: CGFloat { (status == .hidden ? 0.55 : 1) * (protected ? 0.72 : 1) }
 
-    public init(hidden: Bool, active: Bool, windowCount: Int?) {
+    public init(hidden: Bool, active: Bool, windowCount: Int?, protected: Bool = false) {
+        self.protected = protected
         status = hidden ? .hidden : (active ? .active : .running)
         countBadge = windowCount.flatMap { $0 > 1 ? $0 : nil }
     }

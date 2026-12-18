@@ -45,6 +45,11 @@ final class PowerController: ObservableObject {
     @discardableResult
     func run(_ route: VeloRoute) async -> Bool {
         switch route {
+        case .safe(let action):
+            SafeModeController.shared.set(action)
+            return true
+        case .present(let preset):
+            return await SafeModeController.shared.present(preset)
         case .workspace(let name):
             guard WorkspaceController.shared.profiles.contains(where: { $0.name == name }) else { return false }
             WorkspaceController.shared.activate(name)
@@ -55,8 +60,8 @@ final class PowerController: ObservableObject {
         case .restore: return await restore()
         case .stash(let edge): return await stash(edge)
         case .peek:
-            guard SettingsStore.shared.config.power.stash else { return false }
-            if !stashed.isEmpty { return await revealLatest() }
+            guard SettingsStore.shared.config.power.stash || SafeModeController.shared.enabled else { return false }
+            if !stashed.isEmpty { return await revealLatest(option: NSEvent.modifierFlags.contains(.option)) }
             guard let lastPeek else { return false }
             return await stash(lastPeek.edge, target: lastPeek.id)
         }
@@ -182,9 +187,9 @@ final class PowerController: ObservableObject {
         case .tapDisabledReset:
             currentDrag?.worker?.cancel()
             currentDrag = nil
-        case .mouseDown(let point, _, _, _):
+        case .mouseDown(let point, let flags, _, _):
             if stashed.contains(where: { $0.strip.contains(point) }) {
-                Task { _ = await revealLatest(at: point) }
+                Task { _ = await revealLatest(at: point, option: flags.contains(.option)) }
             }
         default: break
         }
@@ -202,15 +207,6 @@ final class PowerController: ObservableObject {
         ])
     }
 
-    private struct StashRecord: Codable, Sendable, Equatable {
-        let owner: AppInstanceID
-        let id: WindowID
-        let original: CGRect
-        let screen: String
-        let edge: StashEdge
-        let strip: CGRect
-    }
-
     private func stash(_ edge: StashEdge, target: WindowID? = nil) async -> Bool {
         let snapshot = displays, epoch = stashEpoch
         guard SettingsStore.shared.config.power.stash else { return false }
@@ -225,32 +221,141 @@ final class PowerController: ObservableObject {
               let display = snapshot.display(for: frame) else { return false }
         if let previous = stashed.first(where: { $0.id == window.id }) {
             if previous.edge.matches(frame, strip: previous.strip) {
-                return await reveal(previous, focus: true) == .restored
+                let batch = related(previous)
+                guard NSEvent.modifierFlags.contains(.option) || !batch.contains(where: { locked($0) }) else { return false }
+                return await restoreBatch(batch, focus: previous.id)
             }
             stashed.removeAll { $0 == previous }
         }
-        let tucked = edge.tucked(frame, in: display.workArea)
-        // Never park a window across the seam onto a neighboring screen.
-        guard !snapshot.displays.contains(where: { $0.id != display.id && $0.bounds.intersects(tucked) })
-        else { return false }
-        let entry = StashRecord(owner: window.owner, id: window.id, original: frame, screen: display.uuid,
-                                edge: edge, strip: tucked.intersection(display.workArea))
-        stashed.append(entry)
-        let plan = placement(entry.id, tucked)
-        let rollback = placement(entry.id, frame)
-        let applied = await withCheckedContinuation { continuation in
-            stashQueue.async {
-                let actual = AXExecutor.shared.apply(plan: plan).first?.2
-                let valid = actual.map { edge.matches($0, strip: entry.strip) } ?? false
-                if !valid {
-                    // Some apps clamp their frame. Roll back a partial tuck on the same queue.
-                    AXExecutor.shared.apply(plan: rollback)
-                }
-                continuation.resume(returning: valid)
+        return await stashGroup([window], edge: edge, screen: display)
+    }
+
+    func stashGroup(_ members: [WindowDescriptor], edge: StashEdge, screen: DisplayInfo,
+                    groupID: String? = nil, protected: Bool = false) async -> Bool {
+        guard !members.isEmpty, protected ? SafeModeController.shared.enabled : SettingsStore.shared.config.power.stash,
+              displays.display(withID: screen.id) == screen else { return false }
+        let records = members.compactMap { window -> StashRecord? in
+            guard !stashed.contains(where: { $0.id == window.id }),
+                  !SettingsStore.shared.isExcluded(bundleID: window.owner.bundleID, in: .snapping) else { return nil }
+            return StashRecord(window: window, edge: edge, display: screen, displays: displays,
+                               groupID: groupID, protected: protected)
+        }
+        guard records.count == members.count else { return false }
+        if SafeModeController.shared.enabled {
+            for window in members where SafeModeController.shared.policy.matches(window) {
+                protectedIDs.insert(window.id)
             }
         }
-        if !applied { stashed.removeAll { $0 == entry } }
-        return applied
+        let jobs = records.map { record in
+            (record, placement(record.id, edge.tucked(record.original, in: screen.workArea)),
+             placement(record.id, record.original))
+        }
+        stashed.append(contentsOf: records)
+        let failed = await withCheckedContinuation { (continuation: CheckedContinuation<Set<WindowID>?, Never>) in
+            stashQueue.async {
+                let ax = AXExecutor.shared
+                for (index, job) in jobs.enumerated() {
+                    let (entry, plan, _) = job
+                    if let actual = ax.apply(plan: plan).first?.2, edge.matches(actual, strip: entry.strip) {
+                        continue
+                    }
+                    // Include the failing write: an app may have partially clamped it.
+                    var retry = Set<WindowID>()
+                    for (record, _, rollback) in jobs.prefix(index + 1).reversed() {
+                        var restored = false
+                        for _ in 0..<2 {
+                            if let actual = ax.apply(plan: rollback).first?.2,
+                               abs(actual.minX - record.original.minX) <= 3,
+                               abs(actual.minY - record.original.minY) <= 3 {
+                                restored = true
+                                break
+                            }
+                        }
+                        if !restored { retry.insert(record.id) }
+                    }
+                    continuation.resume(returning: retry)
+                    return
+                }
+                continuation.resume(returning: nil)
+            }
+        }
+        if let failed {
+            stashed.removeAll { records.contains($0) && !failed.contains($0.id) }
+            return false
+        }
+        return true
+    }
+
+    private var protectedIDs = Set<WindowID>()
+    private var classifyingTitles = false
+
+    func isProtected(_ id: WindowID) -> Bool {
+        protectedIDs.contains(id) || stashed.contains { $0.id == id && $0.safeModeProtected == true }
+    }
+
+    func hasProtectedWindow(pid: pid_t) -> Bool {
+        protectedIDs.contains { $0.pid == pid }
+    }
+
+    func isStashed(_ id: WindowID) -> Bool { stashed.contains { $0.id == id } }
+    private var originalGroups: [String: Set<WindowID>] = [:]
+
+    func protect(_ policy: SafeModePolicy) async {
+        classifyingTitles = policy.usesTitles
+        defer { classifyingTitles = false }
+        let snapshot = displays
+        let windows = await AXExecutor.shared.run {
+            let visible = WindowIndex.shared.visibleWindows(displays: snapshot)
+            guard policy.usesTitles else { return visible.filter { policy.matches($0) } }
+            var titles: [WindowID: WindowDescriptor] = [:]
+            for pid in Set(visible.filter { $0.title?.isEmpty != false }.map(\.owner.pid)) {
+                guard let app = NSRunningApplication(processIdentifier: pid) else { continue }
+                for win in AXExecutor.shared.windows(for: app, displays: snapshot) { titles[win.id] = win }
+            }
+            return visible.filter { policy.matches($0) || titles[$0.id].map { policy.matches($0) } == true }
+        }
+        guard !Task.isCancelled, SafeModeController.shared.enabled else { return }
+        protectedIDs = Set(windows.map(\.id))
+        let groups = windows.map { SnapGroupController.shared.group(for: $0.id) }
+        for (window, group) in zip(windows, groups) {
+            guard !Task.isCancelled, SafeModeController.shared.enabled else { return }
+            guard let frame = window.frame, let screen = snapshot.display(for: frame),
+                  !stashed.contains(where: { $0.id == window.id }) else { continue }
+            if let group { originalGroups[group.id] = Set(group.members.map(\.id)) }
+            for edge in StashEdge.allCases {
+                guard !Task.isCancelled else { return }
+                if await stashGroup([window], edge: edge, screen: screen, groupID: group?.id, protected: true) { break }
+            }
+        }
+    }
+
+    func restoreProtected() async {
+        protectedIDs.removeAll()
+        await recoverPending(stashed.filter { $0.safeModeProtected == true })
+        originalGroups.removeAll()
+    }
+
+    private func locked(_ entry: StashRecord) -> Bool {
+        let safe = SafeModeController.shared
+        return safe.enabled && (classifyingTitles || isProtected(entry.id)
+            || safe.policy.matches(entry.owner.bundleID))
+    }
+
+    private func related(_ entry: StashRecord) -> [StashRecord] {
+        guard let group = entry.groupID else { return [entry] }
+        return stashed.filter { $0.groupID == group && $0.safeModeProtected == entry.safeModeProtected }
+    }
+
+    private func restoreBatch(_ entries: [StashRecord], focus: WindowID?) async -> Bool {
+        var restored = Set<WindowID>()
+        for entry in entries where stashed.contains(entry) {
+            if await reveal(entry, focus: entry.id == focus) == .restored { restored.insert(entry.id) }
+        }
+        if let group = entries.first?.groupID, !restored.isEmpty {
+            restored.formUnion(originalGroups[group] ?? [])
+            SnapGroupController.shared.placed(restored, byDivider: true)
+        }
+        return !restored.isEmpty
     }
 
     private enum Recovery: Sendable { case stale, restored, retry }
@@ -295,12 +400,11 @@ final class PowerController: ObservableObject {
         return result
     }
 
-    private func revealLatest(at point: CGPoint? = nil) async -> Bool {
-        let epoch = stashEpoch
+    private func revealLatest(at point: CGPoint? = nil, option: Bool) async -> Bool {
         for entry in stashed.reversed() where point.map(entry.strip.contains) ?? true {
-            guard epoch == stashEpoch else { return false }
-            let result = await reveal(entry, focus: true)
-            if result != .stale { return result == .restored }
+            let entries = related(entry)
+            guard option || !entries.contains(where: { locked($0) }) else { return false }
+            return await restoreBatch(entries, focus: entry.id)
         }
         return false
     }
@@ -314,7 +418,11 @@ final class PowerController: ObservableObject {
     }
 
     private func recoverPending(_ entries: [StashRecord]) async {
-        for entry in entries { _ = await reveal(entry, focus: false) }
+        for entry in entries where stashed.contains(entry) {
+            let batch = related(entry)
+            guard !batch.contains(where: { locked($0) }) else { continue }
+            _ = await restoreBatch(batch, focus: nil)
+        }
     }
 
     // Only termination must wait synchronously for pending tucks and recovery.

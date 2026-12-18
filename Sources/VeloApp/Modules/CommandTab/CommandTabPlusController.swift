@@ -87,6 +87,12 @@ public final class CommandTabPlusController {
     // MARK: - Intent handling
 
     public func handleIntent(_ intent: TapIntent) {
+        if PreviewDrag.shared.tracking {
+            switch intent {
+            case .cmdTabCancel, .tapDisabledReset: PreviewDrag.shared.cancel()
+            default: return
+            }
+        }
         switch intent {
         case .cmdTabOpen(let reverse, let sameApp, let navEpoch, let generation):
             currentNavEpoch = navEpoch
@@ -209,7 +215,10 @@ public final class CommandTabPlusController {
         let running = WindowIndex.shared.regularRunningApps()
         let excluded = SettingsStore.shared.excludedBundleIDSet(for: .commandTab)
         let byPID = RunningAppIndex.byPID(running.filter { !excluded.contains($0.bundleIdentifier ?? "") })
-        return mruPIDs.compactMap { byPID[$0] }
+        let ordered = mruPIDs.compactMap { byPID[$0] }
+        let safe = SafeModeController.shared
+        guard safe.deferPrivate else { return ordered }
+        return ordered.sorted { !safe.privateApp($0) && safe.privateApp($1) }
     }
 
     /// Resolve the selected app strictly by immutable `selectedPID` (never a drifting MRU index).
@@ -309,7 +318,12 @@ public final class CommandTabPlusController {
             index = 0
             pendingWindowSeedDelta = nil
         } else {
-            index = reverse ? count - 1 : 1
+            let safe = SafeModeController.shared
+            let work = apps().prefix { !safe.privateApp($0) }.count
+            if safe.deferPrivate && work > 0 {
+                let front = indexOfFrontmostApp()
+                index = reverse ? work - 1 : (front == 0 && work > 1 ? 1 : 0)
+            } else { index = reverse ? count - 1 : 1 }
             pendingWindowSeedDelta = nil
         }
         selectedAppIndex = index
@@ -372,6 +386,14 @@ public final class CommandTabPlusController {
             guard generation == windowLoadGen, isActive else { return }
             loadingFlat = false
             allWindows = results.filter { appNames[$0.owner.pid] != nil }
+            let safe = SafeModeController.shared
+            if safe.deferPrivate {
+                allWindows.sort { !safe.protects($0) && safe.protects($1) }
+                let work = allWindows.prefix { !safe.protects($0) }.count
+                if work > 0 && abs(selectedWindowIndex) == 1 {
+                    selectedWindowIndex = selectedWindowIndex < 0 ? work - 1 : 1 % work
+                }
+            }
             filterFlat(seed: selectedWindowIndex)
             if pendingCommit { commit() }
         }
@@ -379,7 +401,7 @@ public final class CommandTabPlusController {
 
     private func filterFlat(seed: Int) {
         windows = allWindows.filter {
-            Switcher.matches(query, app: appNames[$0.owner.pid] ?? $0.owner.bundleID, title: $0.title)
+            Switcher.matches(query, app: appNames[$0.owner.pid] ?? $0.owner.bundleID, title: SafeModeController.shared.protects($0) ? nil : $0.title)
         }
         selectedWindowIndex = seed
         if !loadingFlat {
@@ -514,6 +536,7 @@ public final class CommandTabPlusController {
     }
 
     private func commit() {
+        guard !PreviewDrag.shared.tracking else { return }
         if flat {
             if loadingFlat { pendingCommit = true; return }
             guard windows.indices.contains(selectedWindowIndex) else { dismiss(); return }
@@ -541,7 +564,7 @@ public final class CommandTabPlusController {
                     return AXExecutor.shared.windows(for: live, displays: snap)
                 }
             }
-            let wins = resolved ?? []
+            let wins = orderedWindows(resolved ?? [])
             if !wins.isEmpty {
                 let win = wins[min(winIndex, wins.count - 1)]
                 await SnapGroupController.shared.activate(win.id)
@@ -568,6 +591,12 @@ public final class CommandTabPlusController {
 
     // MARK: - Window loading
 
+    private func orderedWindows(_ windows: [WindowDescriptor]) -> [WindowDescriptor] {
+        let safe = SafeModeController.shared
+        guard safe.deferPrivate else { return windows }
+        return windows.sorted { !safe.protects($0) && safe.protects($1) }
+    }
+
     private func ensureWindowsLoaded() {
         guard let app = currentApp(), let pid = selectedPID, app.processIdentifier == pid else {
             windows.removeAll(keepingCapacity: true)
@@ -589,13 +618,14 @@ public final class CommandTabPlusController {
             guard self.sessionGeneration == session,
                   self.windowLoadGen == gen,
                   self.selectedPID == pid else { return }
+            let ordered = orderedWindows(wins)
             var seedIndex: Int?
             if let delta = seedDelta, !wins.isEmpty {
                 self.pendingWindowSeedDelta = nil
                 let focusedID = await AXExecutor.shared.run {
                     AXExecutor.shared.focusedWindow(displays: snap)?.id
                 }
-                if let focusedID, let fidx = wins.firstIndex(where: { $0.id == focusedID }) {
+                if let focusedID, let fidx = ordered.firstIndex(where: { $0.id == focusedID }) {
                     let n = wins.count
                     seedIndex = (fidx + delta + n) % n
                 }
@@ -603,7 +633,7 @@ public final class CommandTabPlusController {
             guard self.sessionGeneration == session,
                   self.windowLoadGen == gen,
                   self.selectedPID == pid else { return }
-            self.windows = wins
+            self.windows = ordered
             self.windowsPID = pid
             if let seedIndex {
                 self.selectedWindowIndex = seedIndex
@@ -626,7 +656,7 @@ public final class CommandTabPlusController {
               self.windowLoadGen == loadGen,
               self.selectedPID == pid,
               self.windowsPID == pid else { return }
-        self.windows = wins
+        self.windows = orderedWindows(wins)
         self.syncWindowSelection()
         self.rebuildWindowRow()
     }
@@ -655,7 +685,10 @@ public final class CommandTabPlusController {
 
     private func configure(_ cell: SwitcherAppCell, for app: NSRunningApplication) {
         let state = SwitcherAppState(hidden: app.isHidden, active: app.isActive,
-                                     windowCount: windowsPID == app.processIdentifier ? windows.count : nil)
+                                     windowCount: windowsPID == app.processIdentifier ? windows.count : nil,
+                                     protected: SafeModeController.shared.enabled &&
+                                        (SafeModeController.shared.privateApp(app) ||
+                                         windows.contains { $0.owner.pid == app.processIdentifier && SafeModeController.shared.protects($0) }))
         cell.configure(app: app, state: state)
     }
 
@@ -681,7 +714,7 @@ public final class CommandTabPlusController {
         let search = flat || !query.isEmpty
         let stageY = footer.frame.height + 14
         let headerY = stageY + 164 + 14
-        let size = NSSize(width: width, height: headerY + (search ? 64 : 114))
+        let size = NSSize(width: width, height: headerY + (search ? 64 : 114) + (SafeModeController.shared.enabled ? 28 : 0))
         let area = display.map { ScreenGeometry.quartzToAppKit($0.workArea, appKitFlipY: snap.appKitFlipY) }
             ?? NSScreen.main?.visibleFrame ?? NSRect(origin: .zero, size: size)
         let y = min(area.maxY - size.height, area.midY + area.height * 0.22 - size.height / 2)
@@ -692,6 +725,11 @@ public final class CommandTabPlusController {
         canvas.frame = NSRect(origin: .zero, size: size)
         canvas.layer?.borderWidth = pixel
         canvas.subviews = [footer]
+        if SafeModeController.shared.enabled {
+            let banner = SwitcherStyle.chip(L10n.text("safe.enabled"), tint: .systemGreen)
+            banner.setFrameOrigin(NSPoint(x: (width - banner.frame.width) / 2, y: size.height - 26))
+            canvas.addSubview(banner)
+        }
         SwitcherStyle.separator(in: canvas, y: headerY, pixel: pixel)
         if search {
             let bar = SwitcherStyle.searchBar(width: width - 36, query: query, matches: loadingFlat ? nil : windows.count)
@@ -733,7 +771,10 @@ public final class CommandTabPlusController {
         let pid = win.owner.pid
         let display = DisplayCache.shared.snapshot.displays.firstIndex { $0.id == win.displayID }
         let fallback = NSRunningApplication(processIdentifier: pid)?.bundleURL?.deletingPathExtension().lastPathComponent
-        let caption = SwitcherCaption(title: win.title, localizedName: appNames[pid],
+        card.descriptor = win
+        let safe = SafeModeController.shared
+        let title = safe.protects(win) ? safe.policy.redactedTitle(appName: appNames[pid] ?? fallback ?? win.owner.bundleID) : win.title
+        let caption = SwitcherCaption(title: title, localizedName: appNames[pid],
                                       fallbackName: fallback,
                                       bundleID: win.owner.bundleID, display: display.map { L10n.format("switcher.display", $0 + 1) })
         let hero = layout.mode == .singleWindowHero
@@ -742,7 +783,9 @@ public final class CommandTabPlusController {
                        minimized: win.state.isMinimized, pixel: pixel)
         let cache = ThumbnailCache.shared
         let target = hero ? CGSize(width: 240, height: 148) : CGSize(width: 176, height: 110)
-        if let cgID = win.cgID, cgID != 0 {
+        if safe.protects(win) {
+            safe.mask(card.imageView, pid: pid)
+        } else if let cgID = win.cgID, cgID != 0 {
             let warm = cache.cachedThumbnail(for: cgID, targetSize: target)
             card.imageView.image = warm ?? cache.appIcon(for: pid)
             if warm == nil || !cache.isWarmEntryFresh(for: cgID, targetSize: target) {

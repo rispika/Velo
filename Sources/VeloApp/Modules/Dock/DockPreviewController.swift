@@ -55,7 +55,17 @@ public final class DockPreviewController {
         }
     }
 
+    func pauseForDrag() {
+        cancelHide()
+        hoverResolveInFlight = false
+        pendingHoverLocation = nil
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        hoverEpoch &+= 1
+    }
+
     public func handleIntent(_ intent: TapIntent) {
+        guard !PreviewDrag.shared.tracking else { return }
         switch intent {
         case .dockHover(let location, _, let generation):
             handleDockHover(location: location, generation: generation)
@@ -85,7 +95,8 @@ public final class DockPreviewController {
         case .cancel: warming?.cancel()
         case .warm(let point):
             warming?.cancel()
-            guard ThumbnailCache.shared.hasScreenRecordingPermission else { return }
+            let safe = SafeModeController.shared
+            guard !(safe.enabled && safe.policy.usesTitles), ThumbnailCache.shared.hasScreenRecordingPermission else { return }
             warming = Task {
                 let window = await Task.detached(priority: .utility) { () -> WindowDescriptor? in
                     guard let item = DockInspector.shared.itemAt(quartzPoint: point, runningApplicationsOnly: true),
@@ -94,7 +105,7 @@ public final class DockPreviewController {
                           let app = NSRunningApplication(processIdentifier: pid) else { return nil }
                     return WindowIndex.shared.visibleWindows(displays: displays).first { $0.owner.pid == app.processIdentifier }
                 }.value
-                guard !Task.isCancelled, let window, let id = window.cgID,
+                guard !Task.isCancelled, let window, !safe.protects(window), let id = window.cgID,
                       !ThumbnailCache.shared.isWarmEntryFresh(for: id, targetSize: thumbnailTargetSize) else { return }
                 _ = await ThumbnailCache.shared.thumbnail(for: window, targetSize: thumbnailTargetSize,
                                                            scale: screen.backingScale, prewarm: true)
@@ -103,6 +114,7 @@ public final class DockPreviewController {
     }
 
     public func handleMotion(_ motion: CoalescedMotion) {
+        guard !PreviewDrag.shared.tracking else { return }
         predict(motion)
         latestGeneration = max(latestGeneration, motion.generation)
         guard isVisible else { return }
@@ -427,6 +439,10 @@ public final class DockPreviewController {
         let targetSize = thumbnailTargetSize
         let fallback = ThumbnailCache.shared.appIcon(for: window.owner.pid)
         card.setAppIcon(fallback)
+        if SafeModeController.shared.protects(window) {
+            card.mask()
+            return
+        }
         card.setThumbnail(fallback, isFallbackIcon: true)
         guard let cgID = window.cgID, cgID != 0 else { return }
         let warm = ThumbnailCache.shared.cachedThumbnail(for: cgID, targetSize: targetSize, dock: true)
@@ -583,7 +599,7 @@ public final class DockPreviewController {
     /// Arms the 220ms hide timer at most once per dock/panel exit.
     /// Subsequent outside motion events reuse the pending timer instead of restarting it.
     private func scheduleHide() {
-        guard isVisible, hideTimer == nil else { return }
+        guard !PreviewDrag.shared.tracking, isVisible, hideTimer == nil else { return }
         let epoch = hoverEpoch
         hideTimer = Timer.scheduledTimer(withTimeInterval: hideGraceSeconds, repeats: false) { [weak self] _ in
             Task { @MainActor in
@@ -738,7 +754,9 @@ private final class DockPreviewCardView: NSView {
         titleLabel.maximumNumberOfLines = 1
         let fallbackName = NSRunningApplication(processIdentifier: descriptor.owner.pid)?.localizedName
             ?? descriptor.owner.bundleID
-        titleLabel.stringValue = SnapGroupController.shared.badge(descriptor.id) +
+        titleLabel.stringValue = SafeModeController.shared.protects(descriptor)
+            ? SafeModeController.shared.policy.redactedTitle(appName: fallbackName)
+            : SnapGroupController.shared.badge(descriptor.id) +
             (descriptor.title.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName)
         addSubview(titleLabel)
 
@@ -836,6 +854,12 @@ private final class DockPreviewCardView: NSView {
         }
     }
 
+    func mask() {
+        isFallbackThumbnail = false
+        SafeModeController.shared.mask(thumbnailView, pid: descriptor.owner.pid)
+        needsLayout = true
+    }
+
     func setAppIcon(_ icon: NSImage?) {
         appIconView.image = icon
     }
@@ -885,7 +909,15 @@ private final class DockPreviewCardView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        onActivate?(descriptor)
+        PreviewDrag.shared.begin()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        PreviewDrag.shared.move(descriptor)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        PreviewDrag.shared.end(descriptor) { onActivate?(descriptor) }
     }
 
     override func scrollWheel(with event: NSEvent) {

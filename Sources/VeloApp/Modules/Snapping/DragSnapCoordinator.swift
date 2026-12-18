@@ -77,6 +77,7 @@ public final class DragSnapCoordinator {
     public func handleIntent(_ intent: TapIntent) {
         switch intent {
         case .mouseDown(let location, let modifiers, _, _):
+            guard !PreviewDrag.shared.tracking else { return }
             handleMouseDown(location: location, modifiers: modifiers)
         case .mouseUp(let location, _, _, _):
             handleMouseUp(at: location)
@@ -247,6 +248,8 @@ public final class DragSnapCoordinator {
         let action = edgeSnapAction(at: point, on: display, excluding: window.id)
         return (action, action == nil ? nil : display.id)
     }
+
+    func cancelForPreview() { resetDrag() }
 
     private func resetDrag() {
         phase = .idle

@@ -53,6 +53,8 @@ Carthage/Build/
 # ============================================================
 # Signing / secrets / environment
 # ============================================================
+Config/Signing.local.xcconfig
+*.local.xcconfig
 *.p12
 *.cer
 *.mobileprovision

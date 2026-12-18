@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-18
+
+### Changed
+
+- Cmd-Tab Plus centers a larger preview for a single window and scrolls long app lists. Search shows the match count and page range.
+
+### Fixed
+
+- Shortcut hints stay clear of the panel corners. Number keys match the current page and no longer cover previews.
+- Untitled windows use app names when available. Hidden apps have an explicit indicator, and Settings explains the switcher toggle.
+
 ## [1.2.3] - 2026-12-14
 
 ### Fixed

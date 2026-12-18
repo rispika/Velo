@@ -29,10 +29,7 @@ public final class CommandTabPlusController {
     // MARK: - UI
 
     private var panel: CommandTabPanel?
-    private var appRow: NSStackView?
-    private var windowRow: NSStackView?
-    private var rootStack: NSStackView?
-    private var appCells: [(pid: pid_t, view: ClickableView)] = []
+    private var appCells: [(pid: pid_t, view: SwitcherAppCell)] = []
     private var windowCards: [(id: WindowID, view: WindowCardView)] = []
 
     // MARK: - Window data for the selected app
@@ -44,7 +41,9 @@ public final class CommandTabPlusController {
     private var allWindows: [WindowDescriptor] = []
     private var appNames: [pid_t: String] = [:]
     private var pageSize = 5
-    private var pageStart: Int { flat && !loadingFlat ? selectedWindowIndex / pageSize * pageSize : 0 }
+    private var currentPage: SwitcherPage {
+        SwitcherPage(count: navigableWindowCount, selection: selectedWindowIndex, capacity: flat ? pageSize : 9)
+    }
     private var windows: [WindowDescriptor] = []
     private var windowsPID: pid_t = 0
     private var windowLoadGen: UInt64 = 0
@@ -59,6 +58,11 @@ public final class CommandTabPlusController {
         guard observers.isEmpty else { return }
         rebuildMRU()
         let wnc = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+            observers.append(wnc.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshAppState() }
+            })
+        }
         observers.append(wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             Task { @MainActor in self?.noteActivated(app) }
@@ -233,7 +237,7 @@ public final class CommandTabPlusController {
             selectedWindowIndex = min(selectedWindowIndex, count - 1)
             selectedWindowID = windows[selectedWindowIndex].id
         }
-        let rendered = flat ? min(pageSize, count - pageStart) : count
+        let rendered = currentPage.indices.count
         AppCoordinator.shared.setCmdTabWindowCount(isActive ? rendered : 0, navEpoch: isActive ? currentNavEpoch : 0)
     }
 
@@ -317,7 +321,7 @@ public final class CommandTabPlusController {
         windowsPID = 0
         windowLoadGen &+= 1
         AppCoordinator.shared.setCmdTabWindowCount(0, navEpoch: 0)
-        showPanel()
+        panel = CommandTabPanel()
         if SettingsStore.shared.config.power.flat && !sameApp {
             loadFlat(seed: reverse ? -1 : 1)
         } else {
@@ -345,7 +349,7 @@ public final class CommandTabPlusController {
         let snapshot = DisplayCache.shared.snapshot
         let point = ScreenGeometry.appKitToQuartz(NSEvent.mouseLocation, appKitFlipY: snapshot.appKitFlipY)
         let width = snapshot.display(containing: point)?.workArea.width ?? 1024
-        pageSize = max(1, min(9, Int((width - 100) / 178)))
+        pageSize = SwitcherLayout.pageCapacity(workWidth: width)
         let list = apps()
         let pids = list.map(\.processIdentifier)
         appNames = RunningAppIndex.namesByPID(list)
@@ -399,9 +403,6 @@ public final class CommandTabPlusController {
         AppCoordinator.shared.setCmdTabWindowCount(0, navEpoch: 0)
         panel?.orderOut(nil)
         panel = nil
-        appRow = nil
-        windowRow = nil
-        rootStack = nil
         appCells.removeAll()
         windowCards.removeAll()
         windows.removeAll(keepingCapacity: true)
@@ -468,8 +469,8 @@ public final class CommandTabPlusController {
     }
 
     private func number(_ num: Int) {
-        guard num >= 1, num <= navigableWindowCount else { return }
-        selectedWindowIndex = pageStart + num - 1
+        guard query.isEmpty, let index = currentPage.index(for: num) else { return }
+        selectedWindowIndex = index
         if flat { commit(); return }
         focusRow = .windows
         syncWindowSelection()
@@ -505,10 +506,10 @@ public final class CommandTabPlusController {
                 guard let live = NSRunningApplication(processIdentifier: pid), live.isTerminated == false else { return }
                 _ = await WindowEngine.shared.executeCommand(.quitApp(WindowIndex.shared.appInstance(for: live)))
             }
-            rebuildAppRow()
+            refreshAppState()
         case .hideApp:
             if app.isHidden { app.unhide() } else { app.hide() }
-            rebuildAppRow()
+            refreshAppState()
         }
     }
 
@@ -609,7 +610,6 @@ public final class CommandTabPlusController {
             }
             self.syncWindowSelection()
             self.rebuildWindowRow()
-            self.updateSelection()
         }
     }
 
@@ -629,361 +629,162 @@ public final class CommandTabPlusController {
         self.windows = wins
         self.syncWindowSelection()
         self.rebuildWindowRow()
-        self.updateSelection()
-    }
-
-    private func applyThumbnail(_ image: NSImage, to windowID: WindowID) {
-        windowCards.first(where: { $0.id == windowID })?.view.setThumbnail(image)
     }
 
     // MARK: - Panel & content
 
-    private func showPanel() {
-        if panel == nil {
-            panel = CommandTabPanel()
-        }
-        guard let panel else { return }
-        panel.orderFrontRegardless()
-    }
-
-    private func searchPill() -> NSStackView {
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        let text = NSTextField(labelWithString: query.isEmpty ? L10n.text("switcher.search") : query)
-        text.font = .systemFont(ofSize: 14, weight: .medium)
-        text.textColor = query.isEmpty ? .secondaryLabelColor : .labelColor
-        text.lineBreakMode = .byTruncatingHead
-        text.widthAnchor.constraint(lessThanOrEqualToConstant: 320).isActive = true
-        let pill = NSStackView(views: [icon, text])
-        pill.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
-        pill.wantsLayer = true
-        pill.layer?.cornerRadius = 15
-        pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
-        return pill
-    }
-
     private func rebuildContent() {
-        guard let panel, let content = panel.contentView else { return }
-        content.subviews.forEach { $0.removeFromSuperview() }
+        guard panel != nil else { return }
         appCells.removeAll()
-        windowCards.removeAll()
-
-        let appStack = NSStackView()
-        appStack.orientation = .horizontal
-        appStack.spacing = 10
-        appStack.alignment = .centerY
-        appStack.edgeInsets = NSEdgeInsets(top: 14, left: 18, bottom: 14, right: 18)
-        appStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let sep = NSBox()
-        sep.boxType = .separator
-        sep.translatesAutoresizingMaskIntoConstraints = false
-
-        let winStack = NSStackView()
-        winStack.orientation = .horizontal
-        winStack.spacing = 10
-        winStack.alignment = .top
-        winStack.edgeInsets = NSEdgeInsets(top: 12, left: 18, bottom: 14, right: 18)
-        winStack.translatesAutoresizingMaskIntoConstraints = false
-        windowRow = winStack
-
-        let hint = NSTextField(labelWithString: L10n.text("switcher.hint"))
-        hint.textColor = .tertiaryLabelColor
-        hint.font = .systemFont(ofSize: 11)
-        hint.alignment = .center
-        hint.translatesAutoresizingMaskIntoConstraints = false
-
-        if flat {
-            let end = min(pageStart + pageSize, windows.count)
-            let range = windows.isEmpty ? "0" : "\(pageStart + 1)–\(end)"
-            hint.stringValue = "  \(range) / \(windows.count)   ·   ← →   ↑ ↓   ·   ⏎   Esc"
-            hint.lineBreakMode = .byTruncatingMiddle
+        if !flat {
+            let list = apps()
+            appNames = RunningAppIndex.namesByPID(list)
+            for app in list {
+                let pid = app.processIdentifier
+                let cell = SwitcherAppCell()
+                cell.onClick = { [weak self] in
+                    guard let self, let index = self.apps().firstIndex(where: { $0.processIdentifier == pid }) else { return }
+                    self.selectApp(at: index, focus: .apps)
+                    self.updateSelection()
+                }
+                appCells.append((pid, cell))
+            }
         }
-        let vstack = NSStackView(views: flat ? [searchPill(), winStack, hint] : [appStack, sep, winStack, hint])
-        vstack.orientation = .vertical
-        vstack.alignment = flat ? .centerX : .leading
-        if flat { vstack.edgeInsets.top = 12 }
-        vstack.translatesAutoresizingMaskIntoConstraints = false
-
-        content.addSubview(vstack)
-        NSLayoutConstraint.activate([
-            vstack.topAnchor.constraint(equalTo: content.topAnchor),
-            vstack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            vstack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            vstack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-
-        appRow = flat ? nil : appStack
-        rootStack = vstack
-        rebuildAppRow()
         rebuildWindowRow()
-        layoutPanel()
-        updateSelection()
     }
 
-    private func rebuildAppRow() {
-        guard let appRow else { return }
-        for v in appRow.arrangedSubviews { appRow.removeArrangedSubview(v); v.removeFromSuperview() }
-        appCells.removeAll()
-        for app in apps() {
-            let cell = makeAppCell(app)
-            appRow.addArrangedSubview(cell)
-            appCells.append((app.processIdentifier, cell))
+    private func configure(_ cell: SwitcherAppCell, for app: NSRunningApplication) {
+        let state = SwitcherAppState(hidden: app.isHidden, active: app.isActive,
+                                     windowCount: windowsPID == app.processIdentifier ? windows.count : nil)
+        cell.configure(app: app, state: state)
+    }
+
+    private func refreshAppState() {
+        guard isActive, !flat else { return }
+        let running = RunningAppIndex.byPID(apps())
+        for (pid, cell) in appCells {
+            if let app = running[pid] { configure(cell, for: app) }
         }
-        layoutPanel()
     }
 
     private func rebuildWindowRow() {
-        guard let windowRow else { return }
-        for v in windowRow.arrangedSubviews { windowRow.removeArrangedSubview(v); v.removeFromSuperview() }
+        guard let panel else { return }
+        let snap = DisplayCache.shared.snapshot
+        let mouse = ScreenGeometry.appKitToQuartz(NSEvent.mouseLocation, appKitFlipY: snap.appKitFlipY)
+        let display = snap.display(containing: mouse) ?? snap.primary
+        let pixel = 1 / max(1, display?.backingScale ?? 2)
+        let page = currentPage
+        let layout = SwitcherLayout(flat: flat, appCount: appCells.count, visibleWindows: page.indices.count,
+                                    workWidth: display?.workArea.width ?? 1024)
+        let width = ScreenGeometry.switcherWidth(fitting: layout.panelWidth, display: display)
+        let footer = SwitcherStyle.footer(width: width, page: flat ? page : nil, total: windows.count, pixel: pixel)
+        let search = flat || !query.isEmpty
+        let stageY = footer.frame.height + 14
+        let headerY = stageY + 164 + 14
+        let size = NSSize(width: width, height: headerY + (search ? 64 : 114))
+        let area = display.map { ScreenGeometry.quartzToAppKit($0.workArea, appKitFlipY: snap.appKitFlipY) }
+            ?? NSScreen.main?.visibleFrame ?? NSRect(origin: .zero, size: size)
+        let y = min(area.maxY - size.height, area.midY + area.height * 0.22 - size.height / 2)
+        let frame = NSRect(x: floor(area.midX - width / 2), y: floor(max(area.minY, y)), width: width, height: size.height)
+        let firstShow = !panel.isVisible
+        panel.setFrame(frame, display: false)
+        let canvas = panel.canvas
+        canvas.frame = NSRect(origin: .zero, size: size)
+        canvas.layer?.borderWidth = pixel
+        canvas.subviews = [footer]
+        SwitcherStyle.separator(in: canvas, y: headerY, pixel: pixel)
+        if search {
+            let bar = SwitcherStyle.searchBar(width: width - 36, query: query, matches: loadingFlat ? nil : windows.count)
+            bar.setFrameOrigin(NSPoint(x: 18, y: headerY + 13))
+            canvas.addSubview(bar)
+        } else {
+            refreshAppState()
+            let viewport = NSRect(x: (width - layout.appViewport) / 2, y: headerY + 13,
+                                  width: layout.appViewport, height: 88)
+            panel.appRail.arrange(appCells.map(\.view), contentWidth: layout.appContent, viewport: viewport)
+            canvas.addSubview(panel.appRail)
+        }
+
         windowCards.removeAll()
-
-        let list = Array(windows.dropFirst(max(0, pageStart)).prefix(flat ? pageSize : 9))
-        if list.isEmpty {
-            let label = NSTextField(labelWithString: (flat ? loadingFlat : windowsPID == 0) ? L10n.text("switcher.loadingWindows") : L10n.text(flat ? "switcher.noMatches" : "switcher.noWindows"))
-            label.textColor = .secondaryLabelColor
-            label.font = .systemFont(ofSize: 12)
-            label.translatesAutoresizingMaskIntoConstraints = false
-            windowRow.addArrangedSubview(label)
-            layoutPanel()
-            return
+        if layout.mode == .empty {
+            let loading = flat ? loadingFlat : windowsPID == 0
+            let key = loading ? "switcher.loadingWindows" : (flat ? "switcher.noMatches" : "switcher.noWindows")
+            let label = SwitcherStyle.label(L10n.text(key), size: 13, color: SwitcherStyle.secondary)
+            label.setFrameOrigin(NSPoint(x: floor((width - label.frame.width) / 2), y: stageY + 74))
+            canvas.addSubview(label)
+        } else {
+            for index in page.indices {
+                let win = windows[index]
+                let digit = page.shortcut(for: index, searching: !query.isEmpty)
+                let card = makeWindowCard(win, digit: digit, layout: layout, pixel: pixel)
+                windowCards.append((win.id, card))
+            }
+            let viewport = NSRect(x: 18, y: stageY, width: width - 36, height: 164)
+            panel.windowRail.arrange(windowCards.map(\.view), contentWidth: layout.windowContent, viewport: viewport)
+            canvas.addSubview(panel.windowRail)
         }
-
-        for (idx, win) in list.enumerated() {
-            let card = makeWindowCard(win, index: idx)
-            windowRow.addArrangedSubview(card)
-            windowCards.append((win.id, card))
-        }
-        layoutPanel()
+        updateSelection(animated: !firstShow)
+        if firstShow { panel.orderFrontRegardless() }
     }
 
-    private func makeAppCell(_ app: NSRunningApplication) -> ClickableView {
-        let cell = ClickableView()
-        cell.wantsLayer = true
-        cell.layer?.cornerRadius = 10
-        let pid = app.processIdentifier
-        cell.onClick = { [weak self] in
-            guard let self else { return }
-            guard let idx = self.apps().firstIndex(where: { $0.processIdentifier == pid }) else { return }
-            self.selectApp(at: idx, focus: .apps)
-            self.updateSelection()
-        }
-
-        let pill = NSView()
-        pill.wantsLayer = true
-        pill.layer?.cornerRadius = 12
-        pill.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
-        pill.layer?.borderWidth = 1.5
-        pill.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.55).cgColor
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(pill)
-        cell.pillView = pill
-
-        let icon = NSImageView(image: app.icon ?? ThumbnailCache.shared.appIcon(for: pid))
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(icon)
-
-        let name = NSTextField(labelWithString: app.localizedName ?? L10n.text("switcher.appFallback"))
-        name.font = .systemFont(ofSize: 10, weight: .medium)
-        name.textColor = .labelColor
-        name.lineBreakMode = .byTruncatingTail
-        name.alignment = .center
-        name.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(name)
-
-        let hiddenDot = NSView()
-        hiddenDot.wantsLayer = true
-        hiddenDot.layer?.cornerRadius = 3
-        hiddenDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
-        hiddenDot.isHidden = !app.isHidden
-        hiddenDot.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(hiddenDot)
-        cell.hiddenDot = hiddenDot
-
-        NSLayoutConstraint.activate([
-            cell.widthAnchor.constraint(equalToConstant: 64),
-            cell.heightAnchor.constraint(equalToConstant: 78),
-            pill.topAnchor.constraint(equalTo: cell.topAnchor),
-            pill.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-            pill.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
-            pill.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -4),
-            icon.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
-            icon.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
-            icon.widthAnchor.constraint(equalToConstant: 48),
-            icon.heightAnchor.constraint(equalToConstant: 48),
-            name.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-            name.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
-            name.bottomAnchor.constraint(equalTo: cell.bottomAnchor),
-            hiddenDot.topAnchor.constraint(equalTo: cell.topAnchor, constant: 2),
-            hiddenDot.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
-            hiddenDot.widthAnchor.constraint(equalToConstant: 6),
-            hiddenDot.heightAnchor.constraint(equalToConstant: 6),
-        ])
-        return cell
-    }
-
-    private func makeWindowCard(_ win: WindowDescriptor, index: Int) -> WindowCardView {
+    private func makeWindowCard(_ win: WindowDescriptor, digit: Int?, layout: SwitcherLayout, pixel: CGFloat) -> WindowCardView {
         let card = WindowCardView()
         SnapGroupController.shared.attach(to: card, id: win.id)
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 10
-        card.layer?.borderWidth = 2
-        card.layer?.borderColor = NSColor.clear.cgColor
-        card.translatesAutoresizingMaskIntoConstraints = false
-
-        let image = NSImageView()
-        image.imageScaling = .scaleProportionallyUpOrDown
-        image.wantsLayer = true
-        image.layer?.cornerRadius = 7
-        image.layer?.masksToBounds = true
-        image.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(image)
-        card.imageView = image
-
+        let pid = win.owner.pid
+        let display = DisplayCache.shared.snapshot.displays.firstIndex { $0.id == win.displayID }
+        let fallback = NSRunningApplication(processIdentifier: pid)?.bundleURL?.deletingPathExtension().lastPathComponent
+        let caption = SwitcherCaption(title: win.title, localizedName: appNames[pid],
+                                      fallbackName: fallback,
+                                      bundleID: win.owner.bundleID, display: display.map { L10n.format("switcher.display", $0 + 1) })
+        let hero = layout.mode == .singleWindowHero
+        card.configure(caption: caption, digit: digit, hero: hero, width: hero ? layout.windowContent : SwitcherLayout.cardWidth,
+                       group: SnapGroupController.shared.badge(win.id, separator: ""),
+                       minimized: win.state.isMinimized, pixel: pixel)
+        let cache = ThumbnailCache.shared
+        let target = hero ? CGSize(width: 240, height: 148) : CGSize(width: 176, height: 110)
         if let cgID = win.cgID, cgID != 0 {
-            let target = CGSize(width: 176, height: 110)
-            let warm = ThumbnailCache.shared.cachedThumbnail(for: cgID, targetSize: target)
-            if let warm { image.image = warm }
-            // Show the warm bitmap instantly, but still kick off an async refresh
-            // whenever the entry is missing or stale.
-            if warm == nil || !ThumbnailCache.shared.isWarmEntryFresh(for: cgID, targetSize: target) {
-                Task { @MainActor in
-                    let img = await ThumbnailCache.shared.thumbnail(for: win, targetSize: target)
-                    self.applyThumbnail(img, to: win.id)
+            let warm = cache.cachedThumbnail(for: cgID, targetSize: target)
+            card.imageView.image = warm ?? cache.appIcon(for: pid)
+            if warm == nil || !cache.isWarmEntryFresh(for: cgID, targetSize: target) {
+                Task { @MainActor [weak card] in
+                    let image = await cache.thumbnail(for: win, targetSize: target)
+                    card?.imageView.image = image
                 }
             }
         } else {
-            image.image = ThumbnailCache.shared.appIcon(for: win.owner.pid)
+            card.imageView.image = cache.appIcon(for: pid)
         }
-
-        let badge = NSTextField(labelWithString: "\(index + 1)")
-        badge.font = .systemFont(ofSize: 11, weight: .bold)
-        badge.textColor = .white
-        badge.alignment = .center
-        badge.wantsLayer = true
-        badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        badge.layer?.cornerRadius = 8
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(badge)
-
-        let caption = win.title?.isEmpty == false ? win.title! : win.owner.bundleID
-        let title = NSTextField(labelWithString: SnapGroupController.shared.badge(win.id) +
-            (flat ? (appNames[win.owner.pid] ?? "") + " · " + caption : caption))
-        title.font = .systemFont(ofSize: 10, weight: .medium)
-        title.textColor = .labelColor
-        title.lineBreakMode = .byTruncatingTail
-        title.alignment = .center
-        title.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(title)
-
-        let minBadge = NSTextField(labelWithString: L10n.text("window.minimized"))
-        minBadge.font = .systemFont(ofSize: 9, weight: .semibold)
-        minBadge.textColor = .white
-        minBadge.wantsLayer = true
-        minBadge.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.85).cgColor
-        minBadge.layer?.cornerRadius = 6
-        minBadge.isHidden = !win.state.isMinimized
-        minBadge.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(minBadge)
-        card.minimizedBadge = minBadge
-
-        let pid = win.owner.pid
-        let wid = win.id
         card.onClick = { [weak self] in
-            guard let self,
-                  self.flat || self.selectedPID == pid,
-                  let idx = self.windows.firstIndex(where: { $0.id == wid }),
-                  idx < self.navigableWindowCount else { return }
-            self.selectedWindowIndex = idx
+            guard let self, self.flat || self.selectedPID == pid,
+                  let index = self.windows.firstIndex(where: { $0.id == win.id }),
+                  self.currentPage.indices.contains(index) else { return }
+            self.selectedWindowIndex = index
             if self.flat { self.commit(); return }
             self.focusRow = .windows
             self.syncWindowSelection()
-            self.commitWindowAt(idx)
+            self.commitWindowAt(index)
         }
-
-        NSLayoutConstraint.activate([
-            card.widthAnchor.constraint(equalToConstant: 168),
-            image.topAnchor.constraint(equalTo: card.topAnchor),
-            image.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            image.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            image.heightAnchor.constraint(equalToConstant: 105),
-            badge.topAnchor.constraint(equalTo: image.topAnchor, constant: 5),
-            badge.leadingAnchor.constraint(equalTo: image.leadingAnchor, constant: 5),
-            badge.widthAnchor.constraint(equalToConstant: 20),
-            badge.heightAnchor.constraint(equalToConstant: 16),
-            minBadge.topAnchor.constraint(equalTo: image.topAnchor, constant: 5),
-            minBadge.trailingAnchor.constraint(equalTo: image.trailingAnchor, constant: -5),
-            title.topAnchor.constraint(equalTo: image.bottomAnchor, constant: 3),
-            title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 2),
-            title.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -2),
-            title.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
-        ])
         return card
     }
 
-    private func updateSelection() {
-        guard let app = currentApp() else { return }
-        for (pid, view) in appCells {
-            let selected = focusRow == .apps && pid == app.processIdentifier
-            view.pillView?.isHidden = !selected
-            view.layer?.borderWidth = 0
+    private func updateSelection(animated: Bool = true) {
+        for (pid, cell) in appCells {
+            cell.selected = pid == selectedPID
+            if cell.selected { panel?.appRail.reveal(cell, animated: animated) }
         }
         for (id, card) in windowCards {
-            let selected = focusRow == .windows && id == selectedWindowID
-            card.layer?.borderColor = selected ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
+            card.selected = focusRow == .windows && id == selectedWindowID
+            if id == selectedWindowID { panel?.windowRail.reveal(card, animated: animated) }
         }
-    }
-
-    private func layoutPanel() {
-        guard let panel, let content = panel.contentView else { return }
-        rootStack?.layoutSubtreeIfNeeded()
-        let fit = rootStack?.fittingSize ?? content.fittingSize
-
-        // Center on the display containing the pointer (Quartz -> AppKit conversion).
-        let snap = DisplayCache.shared.snapshot
-        let mouseQ = ScreenGeometry.appKitToQuartz(NSEvent.mouseLocation, appKitFlipY: snap.appKitFlipY)
-        let display = snap.display(containing: mouseQ) ?? snap.primary
-        let size = CGSize(width: ScreenGeometry.switcherWidth(fitting: fit.width, display: display), height: fit.height)
-        var centerAppKit = CGPoint(x: NSScreen.main?.frame.midX ?? size.width / 2,
-                                   y: (NSScreen.main?.frame.midY ?? 0))
-        if let display {
-            centerAppKit = ScreenGeometry.quartzToAppKit(
-                CGPoint(x: display.workArea.midX, y: display.bounds.midY - display.bounds.height * 0.22),
-                appKitFlipY: snap.appKitFlipY
-            )
-        }
-        let origin = CGPoint(x: centerAppKit.x - size.width / 2,
-                             y: centerAppKit.y - size.height / 2)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
-    }
-}
-
-// MARK: - Private view helpers
-
-private class ClickableView: NSView {
-    var onClick: (() -> Void)?
-    var pillView: NSView?
-    var hiddenDot: NSView?
-
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-private final class WindowCardView: ClickableView {
-    var imageView: NSImageView?
-    var minimizedBadge: NSTextField?
-
-    func setThumbnail(_ image: NSImage) {
-        imageView?.image = image
     }
 }
 
 /// Borderless, non-activating glass panel for the Cmd-Tab Plus switcher.
 private final class CommandTabPanel: NSPanel {
+    let canvas = NSView()
+    let appRail = SwitcherRail()
+    let windowRail = SwitcherRail()
+
     init() {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
@@ -1005,7 +806,11 @@ private final class CommandTabPanel: NSPanel {
         visual.wantsLayer = true
         visual.layer?.cornerRadius = 18
         visual.layer?.masksToBounds = true
-        visual.translatesAutoresizingMaskIntoConstraints = false
+        appearance = NSAppearance(named: .darkAqua)
+        acceptsMouseMovedEvents = true
+        SwitcherStyle.surface(canvas, color: NSColor(white: 0.09, alpha: 0.70), radius: 18,
+                              stroke: .white.withAlphaComponent(0.22), line: 1)
+        visual.addSubview(canvas)
         contentView = visual
     }
 }

@@ -108,9 +108,9 @@ final class SnapGroupController: NSObject {
         }
     }
 
-    func badge(_ id: WindowID) -> String {
+    func badge(_ id: WindowID, separator: String = " · ") -> String {
         guard let group = registry.group(for: id) else { return "" }
-        return L10n.format("group.badge", group.members.count) + " · "
+        return L10n.format("group.badge", group.members.count) + separator
     }
 
     func attach(to view: NSView, id: WindowID) {

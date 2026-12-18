@@ -811,7 +811,7 @@ private struct SwitcherSettingsView: View {
         Form {
             Section("Cmd-Tab Plus") {
                 boolToggle(L10n.text("switcher.enable"), \.commandTabPlusEnabled,
-                           hint: L10n.text("power.search"))
+                           hint: L10n.text("switcher.enable.hint"))
                 Picker(L10n.text("power.trigger"), selection: storeBinding(\.power.optionTab)) {
                     Text("⌘Tab").tag(false)
                     Text("⌥Tab").tag(true)
